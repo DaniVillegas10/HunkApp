@@ -296,6 +296,7 @@ class PhoneBridge(
     }
 
     // ---------- Botones del manubrio ----------
+    private var lastCircle = 0L
     private fun report(text: String) { lastBikeEvent.value = text }
 
     /** Contesta con varios métodos porque algunos teléfonos ignoran acceptRingingCall. */
@@ -321,14 +322,30 @@ class PhoneBridge(
         if (!store.handlebar) { report("Botón recibido (código $code), control desactivado"); return }
         try {
             when (code) {
-                10 -> { report("Contestar llamada (código 10)"); answerCall(tm, canTelecom) }
+                10 -> {
+                    // Doble toque sin llamada = modo volumen temporal
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val dbl = now - lastCircle < 700
+                    lastCircle = now
+                    if (dbl && !wasRinging && !callActive.value) {
+                        lastCircle = 0
+                        if (music.volumeMode.value) { report("Modo volumen terminado"); music.exitVolumeMode() }
+                        else { report("Modo volumen: siguiente = subir, anterior = bajar"); music.touchVolumeMode() }
+                    } else { report("Contestar llamada (código 10)"); answerCall(tm, canTelecom) }
+                }
                 15 -> {
                     report("Colgar llamada (código 15)")
                     if (voip) NotifListener.pressCallAction(false) else if (canTelecom) tm.endCall()
                 }
                 35 -> { report("Reproducir / pausar"); music.playPause() }
-                '('.code -> { report("Siguiente canción"); music.next() }
-                '-'.code -> { report("Canción anterior"); music.previous() }
+                '('.code -> {
+                    if (music.volumeMode.value) { report("Subir volumen"); music.volumeUp(); music.touchVolumeMode() }
+                    else { report("Siguiente canción"); music.next() }
+                }
+                '-'.code -> {
+                    if (music.volumeMode.value) { report("Bajar volumen"); music.volumeDown(); music.touchVolumeMode() }
+                    else { report("Canción anterior"); music.previous() }
+                }
                 '7'.code -> { report("Subir volumen de llamada"); audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_RAISE, 0) }
                 '<'.code -> { report("Bajar volumen de llamada"); audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_LOWER, 0) }
                 'A'.code -> { report("Subir volumen"); music.volumeUp() }

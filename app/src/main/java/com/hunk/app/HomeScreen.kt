@@ -428,6 +428,11 @@ private fun MusicCard() {
             )
             IconButton({ app.music.volumeUp() }) { Icon(Icons.Rounded.VolumeUp, "Subir volumen", tint = C.muted) }
         }
+        val vm by app.music.volumeMode.collectAsState()
+        Text(
+            if (vm) "Modo volumen activo: siguiente = subir, anterior = bajar" else "Manubrio: dos toques seguidos en el círculo = modo volumen",
+            color = if (vm) C.teal else C.muted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp)
+        )
     }
 }
 

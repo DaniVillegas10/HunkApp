@@ -34,7 +34,7 @@ class MusicBridge(
     private val ctx: Context,
     private val ble: BleController,
     private val store: Store,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val callActive: () -> Boolean
 ) {
     val info = MutableStateFlow<MusicInfo?>(null)
@@ -59,7 +59,9 @@ class MusicBridge(
         readVolume()
         scope.launch { ble.conn.collect { if (it == Conn.READY) push() } }
         // Cada 0,5 s: mueve el título largo y actualiza la barra de progreso y reenvía cada 5 s para que el tablero no lo pierda.
-        scope.launch { while (true) { kotlinx.coroutines.delay(500); tick++; if (ble.conn.value == Conn.READY) push() } }
+        scope.launch { while (true) { kotlinx.coroutines.delay(500); tick++
+                if (volumeMode.value && android.os.SystemClock.elapsedRealtime() >= volumeUntil) exitVolumeMode()
+                if (ble.conn.value == Conn.READY) push() } }
     }
 
     /** Se puede llamar varias veces; requiere acceso a notificaciones concedido. */
@@ -110,6 +112,25 @@ class MusicBridge(
     }
 
     private var tick = 0
+
+    // ---- Modo volumen temporal (doble toque en el botón del manubrio) ----
+    val volumeMode = MutableStateFlow(false)
+    private var volumeUntil = 0L
+
+    /** Entra al modo volumen, o renueva su tiempo: siguiente = subir, anterior = bajar. Sale solo tras unos segundos. */
+    fun touchVolumeMode(seconds: Int = 6) {
+        volumeUntil = android.os.SystemClock.elapsedRealtime() + seconds * 1000L
+        volumeMode.value = true
+        push(true)
+    }
+
+    fun exitVolumeMode() {
+        if (!volumeMode.value) return
+        volumeMode.value = false; volumeUntil = 0L
+        HunkApp.instance.phone.restoreScreen()
+    }
+
+    private fun volumeBar(pct: Int): String { val n = (pct.coerceIn(0, 100) * 20 + 50) / 100; return "#".repeat(n) + ".".repeat(20 - n) }
     private var lastPkt: ByteArray? = null
     private var sentAt = 0L
     /** Hay un aviso (mensaje) en pantalla: no pisarlo. */
@@ -156,6 +177,9 @@ class MusicBridge(
         if (now < alertEnd) {
             val t = tick - alertTick0
             pkt = Cluster.music(window(alertTitle, t), window(alertText, t), true, volChar())
+        } else if (volumeMode.value && now < volumeUntil) {
+            val v = volume.value
+            pkt = Cluster.music("VOLUMEN $v%", volumeBar(v), true, volChar())
         } else {
             if (alertActive() || navActive()) return
             val i = info.value
