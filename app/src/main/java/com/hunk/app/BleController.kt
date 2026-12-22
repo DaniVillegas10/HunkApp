@@ -148,6 +148,22 @@ class BleController(context: Context) {
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             addLog("Suscripción ${d.characteristic.uuid} status=$status")
             nextSubscription()
+            if (heroStep == 2 && d.characteristic.uuid == HERO_TX_CREDITS) {
+                heroStep = 3
+                findChar(HERO_TX)?.let { subscribe(it) }
+            } else if (heroStep == 3 && d.characteristic.uuid == HERO_TX) {
+                heroStep = 4
+                findChar(HERO_RX_CREDITS)?.let { write(it, byteArrayOf(0x0A)) }
+                addLog("Handshake Hero completo: créditos enviados (0x0A). Esperando datos de la moto…")
+            }
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            addLog("MTU = $mtu (status=$status)")
+            if (heroStep == 1) {
+                heroStep = 2
+                findChar(HERO_TX_CREDITS)?.let { subscribe(it) }
+            }
         }
     }
 
@@ -163,6 +179,26 @@ class BleController(context: Context) {
 
     // ---------- Operaciones ----------
     fun read(c: CharInfo) { gatt?.readCharacteristic(c.char) }
+
+    // ---------- Handshake de la app oficial (Hero Global) ----------
+    // Orden: MTU 65 -> INDICATE en TX_CREDITS -> NOTIFY en TX -> escribir 0x0A en RX_CREDITS
+    private val HERO_TX = UUID.fromString("b792a4bb-db87-436a-9066-db63c5fb3f00")
+    private val HERO_RX = UUID.fromString("64aecb40-849a-44f1-934f-addc4b316423")
+    private val HERO_TX_CREDITS = UUID.fromString("36e8614b-2ded-45c1-9ad3-c9f59a01f21e")
+    private val HERO_RX_CREDITS = UUID.fromString("f535dd6e-7975-4abd-9719-491e38a81179")
+    private var heroStep = 0
+
+    private fun findChar(u: UUID) = chars.value.firstOrNull { it.char.uuid == u }
+
+    fun heroHandshake() {
+        val g = gatt ?: return
+        heroStep = 1
+        addLog("Iniciando handshake Hero: requestMtu(65)")
+        g.requestMtu(65)
+    }
+
+    /** Envía bytes al canal de comandos (RX) de la moto, una vez hecho el handshake. */
+    fun sendToBike(data: ByteArray) { findChar(HERO_RX)?.let { write(it, data) } }
 
     private val pending = ArrayDeque<CharInfo>()
 

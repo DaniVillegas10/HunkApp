@@ -135,7 +135,10 @@ fun ColumnScope.DeviceScreen(ble: BleController) {
     }
 
     Row(Modifier.padding(top = 4.dp)) {
-        Button({ ble.subscribeAll() }) { Text("Suscribir a todo (NOTIFY/INDICATE)") }
+        Button({ ble.heroHandshake() }) { Text("Handshake Hero (como la app oficial)") }
+    }
+    Row {
+        OutlinedButton({ ble.subscribeAll() }) { Text("Suscribir a todo") }
     }
     Text("Características (toca una):", modifier = Modifier.padding(top = 8.dp))
     LazyColumn(Modifier.weight(1f)) {
