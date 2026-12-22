@@ -7,3 +7,6 @@ captures/
 .externalNativeBuild/
 .cxx/
 *.apk
+apk/
+*.xapk
+*.apks
