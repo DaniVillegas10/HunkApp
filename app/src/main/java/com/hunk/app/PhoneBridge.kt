@@ -136,6 +136,46 @@ class PhoneBridge(
         }
     }
 
+    // ---------- Llamadas por aplicación (WhatsApp, Telegram, etc.) ----------
+    private var voip = false
+    /** Estado de la llamada por app: 0 = terminó, 1 = timbrando, 2 = en curso. */
+    fun voipCall(state: Int, name: String) {
+        if (!store.forwardCalls) return
+        val telephonyBusy = !voip && (wasRinging || callActive.value)
+        if (telephonyBusy) return                         // ya hay una llamada normal en el tablero
+        when (state) {
+            1 -> {
+                voip = true; wasRinging = true; answered = false
+                who = name.ifBlank { "WhatsApp" }
+                activeJob?.cancel()
+                if (ringJob?.isActive != true) {
+                    ringJob = scope.launch { while (isActive) { ble.send(ringPacket(), "call"); delay(1000) } }
+                }
+            }
+            2 -> {
+                if (!voip) { voip = true; who = name.ifBlank { "WhatsApp" } }
+                ringJob?.cancel()
+                answered = true; callActive.value = true
+                if (activeJob?.isActive != true) {
+                    activeJob = scope.launch {
+                        var sec = 0
+                        while (isActive) {
+                            ble.send(Cluster.callActive(who, false, sec, volChar()), "call")
+                            delay(1000); sec++
+                        }
+                    }
+                }
+            }
+            else -> {
+                if (!voip) return
+                ringJob?.cancel(); activeJob?.cancel()
+                voip = false; wasRinging = false; answered = false; callActive.value = false; who = "Unknown"
+                ble.send(Cluster.noCall(), "call")
+                scope.launch { delay(800); music.push() }
+            }
+        }
+    }
+
     private fun volChar(): Char {
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL).coerceAtLeast(1)
         return Cluster.volChar(audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL) * 100 / max)
@@ -199,8 +239,14 @@ class PhoneBridge(
         if (!store.handlebar) { report("Botón recibido (código $code), control desactivado"); return }
         try {
             when (code) {
-                10 -> { report("Contestar llamada"); if (canTelecom) tm.acceptRingingCall() }
-                15 -> { report("Colgar llamada"); if (canTelecom && callActive.value) tm.endCall() }
+                10 -> {
+                    report("Contestar llamada")
+                    if (voip) NotifListener.pressCallAction(true) else if (canTelecom) tm.acceptRingingCall()
+                }
+                15 -> {
+                    report("Colgar llamada")
+                    if (voip) NotifListener.pressCallAction(false) else if (canTelecom && callActive.value) tm.endCall()
+                }
                 35 -> { report("Reproducir / pausar"); music.playPause() }
                 '('.code -> { report("Siguiente canción"); music.next() }
                 '-'.code -> { report("Canción anterior"); music.previous() }

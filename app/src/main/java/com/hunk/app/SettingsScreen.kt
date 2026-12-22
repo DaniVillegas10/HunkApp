@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -222,6 +223,10 @@ private fun Diagnostics() {
     val ctx = LocalContext.current
     val log by app.ble.log.collectAsState()
     var msg by remember { mutableStateOf("2Prueba") }
+    // Repite el paquete cada segundo durante 12 s (la app oficial reenvía la navegación sin parar).
+    fun hold(pkt: ByteArray, key: String) {
+        app.scope.launch { repeat(12) { app.ble.send(pkt, key); kotlinx.coroutines.delay(1000) } }
+    }
 
     Panel(color = C.surface2) {
         Text("Enviar mensaje (se envuelve en \\n … \\n)", color = C.muted, fontSize = 12.sp)
@@ -239,8 +244,8 @@ private fun Diagnostics() {
         }
         Text("Navegación (giro a la izquierda en 250 m)", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_LEFT, 250.0, 14, 35, 1, false, music = false)) }, { Text("Formato estándar") })
-            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_LEFT, 250.0, 14, 35, 1, false, music = true, street = "Avenida Prueba")) }, { Text("Formato música") })
+            AssistChip({ hold(Cluster.nav(Maneuver.TURN_LEFT, 800.0, 14, 35, 1, false, music = false), "t") }, { Text("Estándar 12 s") })
+            AssistChip({ hold(Cluster.nav(Maneuver.TURN_LEFT, 800.0, 14, 35, 1, false, music = true, street = "Avenida Prueba"), "t") }, { Text("Música 12 s") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AssistChip({ app.ble.send(Cluster.nav(Maneuver.ROUNDABOUT_RIGHT, 1500.0, 14, 35, 2, false, music = app.store.clusterMusic)) }, { Text("Glorieta") })
@@ -250,7 +255,9 @@ private fun Diagnostics() {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AssistChip({ app.ble.send(Cluster.missed(3)) }, { Text("Perdidas 3") })
             AssistChip({ app.ble.send(Cluster.unread(3)) }, { Text("SMS 3") })
-            AssistChip({ app.ble.send(Cluster.music("Cancion de prueba", "Artista", true, 'g')) }, { Text("Música") })
+            AssistChip({ app.ble.send(Cluster.music("Cancion de prueba", "Artista", true, 'g')) }, { Text("Música (sesión 0)") })
+            AssistChip({ app.ble.send(Cluster.music("Cancion de prueba", "Artista", true, 'g', session = false)) }, { Text("Música (sesión 1)") })
+            AssistChip({ app.music.push() }, { Text("Reenviar lo que suena") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AssistChip({ app.phone.clearCluster() }, { Text("Limpiar todo") })

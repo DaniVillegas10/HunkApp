@@ -54,6 +54,8 @@ class MusicBridge(
     init {
         readVolume()
         scope.launch { ble.conn.collect { if (it == Conn.READY) push() } }
+        // El tablero puede perder el dato: reenviar cada 5 s mientras suena algo.
+        scope.launch { while (true) { kotlinx.coroutines.delay(5000); if (ble.conn.value == Conn.READY) push() } }
     }
 
     /** Se puede llamar varias veces; requiere acceso a notificaciones concedido. */

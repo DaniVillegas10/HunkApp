@@ -4,15 +4,63 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
-/** Cuenta los mensajes sin leer (SMS, WhatsApp, etc.) para mostrarlos en el tablero. */
+/**
+ * Lee las notificaciones: cuenta los mensajes sin leer (SMS, WhatsApp, etc.) y detecta las llamadas
+ * de WhatsApp y apps parecidas para mostrarlas en el tablero.
+ */
 class NotifListener : NotificationListenerService() {
+
+    companion object {
+        /** Apps de llamadas por internet que se reflejan en el tablero. */
+        private val VOIP = setOf(
+            "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thoughtcrime.securesms",
+            "com.facebook.orca", "com.google.android.apps.tachyon", "com.skype.raider", "us.zoom.videomeetings"
+        )
+        private val ANSWER = Regex("answer|accept|contest|acept|respond|atender", RegexOption.IGNORE_CASE)
+        private val DECLINE = Regex("decline|reject|hang|end|rechaz|colg|termin|cancel", RegexOption.IGNORE_CASE)
+
+        @Volatile private var callNotif: StatusBarNotification? = null
+
+        /** Pulsa "Contestar" o "Colgar" en la notificación de la llamada (botones del manubrio). */
+        fun pressCallAction(answer: Boolean) {
+            val actions = callNotif?.notification?.actions ?: return
+            val re = if (answer) ANSWER else DECLINE
+            val a = actions.firstOrNull { re.containsMatchIn(it.title ?: "") } ?: return
+            try { a.actionIntent.send() } catch (e: Exception) { }
+        }
+    }
 
     override fun onListenerConnected() {
         recount()
         HunkApp.instance.music.start()   // ya hay acceso: empezar a leer Spotify, etc.
+        try { activeNotifications.forEach { checkCall(it) } } catch (e: Exception) { }
     }
-    override fun onNotificationPosted(sbn: StatusBarNotification) { recount() }
-    override fun onNotificationRemoved(sbn: StatusBarNotification) { recount() }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) { checkCall(sbn); recount() }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.packageName in VOIP && sbn.key == callNotif?.key) {
+            callNotif = null
+            HunkApp.instance.phone.voipCall(0, "")
+        }
+        recount()
+    }
+
+    private fun checkCall(sbn: StatusBarNotification) {
+        if (sbn.packageName !in VOIP) return
+        val n = sbn.notification
+        if (n.category != Notification.CATEGORY_CALL) return
+        val ex = n.extras
+        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val name = if (title.contains("whatsapp", true) || title.isBlank()) text else title
+        val hasAnswer = n.actions?.any { ANSWER.containsMatchIn(it.title ?: "") } == true
+        val chrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+        when {
+            hasAnswer || n.fullScreenIntent != null -> { callNotif = sbn; HunkApp.instance.phone.voipCall(1, name) }
+            chrono -> { callNotif = sbn; HunkApp.instance.phone.voipCall(2, name) }
+        }
+    }
 
     private fun recount() {
         val n = try {
