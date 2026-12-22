@@ -147,6 +147,7 @@ class BleController(context: Context) {
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
             addLog("Suscripción ${d.characteristic.uuid} status=$status")
+            nextSubscription()
         }
     }
 
@@ -163,11 +164,22 @@ class BleController(context: Context) {
     // ---------- Operaciones ----------
     fun read(c: CharInfo) { gatt?.readCharacteristic(c.char) }
 
+    private val pending = ArrayDeque<CharInfo>()
+
+    private fun nextSubscription() { pending.removeFirstOrNull()?.let { subscribe(it) } }
+
+    /** Se suscribe en cola a todas las características NOTIFY/INDICATE. */
+    fun subscribeAll() {
+        pending.clear()
+        pending.addAll(chars.value.filter { it.canNotify })
+        nextSubscription()
+    }
+
     fun subscribe(c: CharInfo) {
         val g = gatt ?: return
         g.setCharacteristicNotification(c.char, true)
         val cccd = c.char.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) ?: run {
-            addLog("Sin descriptor CCCD en ${c.char.uuid}"); return
+            addLog("Sin descriptor CCCD en ${c.char.uuid}"); nextSubscription(); return
         }
         val value = if (c.char.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE

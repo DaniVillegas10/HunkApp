@@ -134,6 +134,9 @@ fun ColumnScope.DeviceScreen(ble: BleController) {
         OutlinedButton({ ble.clearLog() }) { Text("Limpiar") }
     }
 
+    Row(Modifier.padding(top = 4.dp)) {
+        Button({ ble.subscribeAll() }) { Text("Suscribir a todo (NOTIFY/INDICATE)") }
+    }
     Text("Características (toca una):", modifier = Modifier.padding(top = 8.dp))
     LazyColumn(Modifier.weight(1f)) {
         items(chars) { c ->
