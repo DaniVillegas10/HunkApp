@@ -156,10 +156,15 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
                 SettingRow("Mostrar mi nombre en el tablero", "Pequeño, cuando no suena música ni hay ruta", onCluster) {
                     onCluster = it; app.store.nameOnCluster = it; if (it) app.music.push(true)
                 }
-                var msgOn by remember { mutableStateOf(app.store.messageOnCluster) }
-                SettingRow("Mostrar mensajes en el tablero", "Quién escribe y el texto, en la pantalla de música (se desplaza)", msgOn) {
-                    msgOn = it; app.store.messageOnCluster = it
+                var msgMode by remember { mutableIntStateOf(app.store.messageMode) }
+                Text("Mensajes en el tablero", color = C.muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(msgMode == 2, { msgMode = 2; app.store.messageMode = 2 }, label = { Text("Aviso (cualquier pantalla)") })
+                    FilterChip(msgMode == 1, { msgMode = 1; app.store.messageMode = 1 }, label = { Text("En música") })
+                    FilterChip(msgMode == 0, { msgMode = 0; app.store.messageMode = 0 }, label = { Text("Solo ícono") })
                 }
+                Text("Aviso: sale como una llamada con quién escribe y el texto, sobre ruta o música, y luego vuelve. " +
+                        "En música: solo se ve si el tablero está en la pantalla de música.", color = C.muted, fontSize = 12.sp)
                 Spacer(Modifier.height(6.dp))
                 Text("Duración del aviso en el tablero", color = C.muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

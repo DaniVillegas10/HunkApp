@@ -77,9 +77,10 @@ class Store(ctx: Context) {
         get() = p.getBoolean("nameOnCluster", true)
         set(v) { p.edit().putBoolean("nameOnCluster", v).apply() }
 
-    var messageOnCluster: Boolean
-        get() = p.getBoolean("msgOnCluster", true)
-        set(v) { p.edit().putBoolean("msgOnCluster", v).apply() }
+    /** Cómo se avisa un mensaje en el tablero: 0 = solo el conteo, 1 = pantalla de música, 2 = pantalla de llamada (sale sobre cualquier pantalla). */
+    var messageMode: Int
+        get() = p.getInt("msgMode", 2)
+        set(v) { p.edit().putInt("msgMode", v).apply() }
 
     /** Segundos que se muestra un aviso (mensaje) en el tablero antes de volver a la pantalla anterior. */
     var alertSeconds: Int

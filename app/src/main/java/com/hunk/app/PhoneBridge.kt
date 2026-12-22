@@ -61,15 +61,14 @@ class PhoneBridge(
             ContextCompat.RECEIVER_EXPORTED
         )
         scope.launch { ble.incoming.collect { onBike(it) } }
-        // Al conectar: sincronizar mensajes y llamadas perdidas (esto también limpia el icono pegado).
+        // Al conectar: solo se manda lo que de verdad hay (mensajes o perdidas > 0). Mandar "0" hace que
+        // algunos tableros muestren el icono aunque no haya nada.
         scope.launch {
             ble.conn.collect { c ->
                 lastUnreadSent = -1; lastMissedSent = -1
                 if (c == Conn.READY) {
-                    pushUnread(); syncMissed(force = true)
-                    // El tablero a veces ignora lo primero que llega tras conectar: repetir.
-                    launch { delay(1500); lastUnreadSent = -1; lastMissedSent = -1; pushUnread(); syncMissed(force = true)
-                        delay(3500); syncMissed(force = true) }
+                    pushUnread(); syncMissed()
+                    launch { delay(2000); lastUnreadSent = -1; lastMissedSent = -1; pushUnread(); syncMissed() }
                 }
             }
         }
@@ -94,7 +93,7 @@ class PhoneBridge(
         } catch (e: Exception) { null }
     }
 
-    private fun ringPacket() = if (store.clusterMusic) Cluster.incomingMusic(who) else Cluster.incoming(who)
+    private fun ringPacket(name: String = who) = if (store.clusterMusic) Cluster.incomingMusic(name) else Cluster.incoming(name)
 
     private fun handle(state: String, number: String?) {
         if (!store.forwardCalls) return
@@ -202,7 +201,9 @@ class PhoneBridge(
     fun syncMissed(force: Boolean = false) {
         val n = currentMissed().coerceIn(0, 99)
         missed.value = n
-        if (!force && n == lastMissedSent) return
+        if (n == lastMissedSent) return
+        // Con 0 solo se manda si antes se había mostrado un número (para borrar el icono).
+        if (n == 0 && lastMissedSent <= 0) return
         if (ble.send(Cluster.missed(n), "missed")) lastMissedSent = n
     }
 
@@ -210,15 +211,14 @@ class PhoneBridge(
     fun resetMissed() {
         store.missedCalls = 0
         store.missedClearedAt = System.currentTimeMillis()
-        syncMissed(force = true)
+        syncMissed()
     }
 
     /** Limpia llamada, perdidas y mensajes en el tablero (no toca la navegación). */
     fun clearCluster() {
         resetMissed()
         ble.send(Cluster.noCall(), "call")
-        ble.send(Cluster.unread(0), "unread"); lastUnreadSent = 0
-        scope.launch { repeat(2) { delay(500); ble.send(Cluster.missed(0), "missed") } }
+        if (lastUnreadSent > 0) { ble.send(Cluster.unread(0), "unread"); lastUnreadSent = 0 }
         restoreScreen()
     }
 
@@ -247,7 +247,30 @@ class PhoneBridge(
         if (sig == lastAlertSig && now - lastAlertAt < 3000) return
         lastAlertSig = sig; lastAlertAt = now
         startAlert()
-        if (store.messageOnCluster) music.showAlert(from.ifBlank { "Mensaje" }, text, store.alertSeconds)
+        val label = from.ifBlank { "Mensaje" }
+        when (store.messageMode) {
+            1 -> music.showAlert(label, text, store.alertSeconds)
+            2 -> screenAlert(label, text)
+        }
+    }
+
+    private var alertJob: Job? = null
+
+    /** Aviso con la pantalla de llamada (sale sobre cualquier pantalla); al terminar se restaura la anterior. */
+    private fun screenAlert(from: String, text: String) {
+        alertJob?.cancel()
+        val full = if (text.isBlank()) from else "$from: $text"
+        alertJob = scope.launch {
+            val end = android.os.SystemClock.elapsedRealtime() + store.alertSeconds * 1000L
+            var t = 0
+            while (android.os.SystemClock.elapsedRealtime() < end) {
+                if (wasRinging || callActive.value) return@launch      // una llamada real manda
+                ble.send(ringPacket(music.window(full, t, 17)), "call")
+                t++; delay(500)
+            }
+            ble.send(Cluster.noCall(), "call")
+            restoreScreen()
+        }
     }
 
     private fun startAlert() {
@@ -275,6 +298,21 @@ class PhoneBridge(
     // ---------- Botones del manubrio ----------
     private fun report(text: String) { lastBikeEvent.value = text }
 
+    /** Contesta con varios métodos porque algunos teléfonos ignoran acceptRingingCall. */
+    private fun answerCall(tm: TelecomManager, canTelecom: Boolean) {
+        if (voip) { NotifListener.pressCallAction(true); return }
+        if (canTelecom) try { tm.acceptRingingCall() } catch (e: Exception) { }
+        scope.launch {
+            delay(600)
+            if (wasRinging && !callActive.value) NotifListener.pressCallAction(true)   // botón "Contestar" de la notificación
+            delay(600)
+            if (wasRinging && !callActive.value) {                                      // como el botón de unos audífonos
+                audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_HEADSETHOOK))
+                audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_HEADSETHOOK))
+            }
+        }
+    }
+
     private fun onBike(data: ByteArray) {
         if (data.size < 3) return
         val code = data[2].toInt() and 0xFF
@@ -283,13 +321,10 @@ class PhoneBridge(
         if (!store.handlebar) { report("Botón recibido (código $code), control desactivado"); return }
         try {
             when (code) {
-                10 -> {
-                    report("Contestar llamada")
-                    if (voip) NotifListener.pressCallAction(true) else if (canTelecom) tm.acceptRingingCall()
-                }
+                10 -> { report("Contestar llamada (código 10)"); answerCall(tm, canTelecom) }
                 15 -> {
-                    report("Colgar llamada")
-                    if (voip) NotifListener.pressCallAction(false) else if (canTelecom && callActive.value) tm.endCall()
+                    report("Colgar llamada (código 15)")
+                    if (voip) NotifListener.pressCallAction(false) else if (canTelecom) tm.endCall()
                 }
                 35 -> { report("Reproducir / pausar"); music.playPause() }
                 '('.code -> { report("Siguiente canción"); music.next() }

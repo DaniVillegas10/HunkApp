@@ -131,10 +131,10 @@ class MusicBridge(
     }
 
     /** Ventana de 20 caracteres que va y viene sobre un texto largo (efecto marquesina). */
-    private fun window(s: String, t: Int): String {
+    fun window(s: String, t: Int, w: Int = 20): String {
         val a = Cluster.ascii(s, 150)
-        if (a.length <= 20) return a
-        val steps = (a.length - 20 + 1) / 2          // 2 caracteres por paso, 2 pasos por segundo
+        if (a.length <= w) return a
+        val steps = (a.length - w + 1) / 2          // 2 caracteres por paso, 2 pasos por segundo
         val hold = 3                                   // pausa corta al inicio y al final
         val cycle = 2 * (hold + steps)
         val ph = t % cycle
@@ -144,14 +144,8 @@ class MusicBridge(
             ph < 2 * hold + steps -> steps
             else -> steps - (ph - 2 * hold - steps + 1)
         }
-        val start = (off * 2).coerceIn(0, a.length - 20)
-        return a.substring(start, start + 20)
-    }
-
-    private fun percent(i: MusicInfo): Int {
-        if (i.durationMs <= 0) return 0
-        val live = if (i.playing) i.positionMs + ((android.os.SystemClock.elapsedRealtime() - i.stamp) * i.speed).toLong() else i.positionMs
-        return (live.coerceIn(0L, i.durationMs) * 100 / i.durationMs).toInt()
+        val start = (off * 2).coerceIn(0, a.length - w)
+        return a.substring(start, start + w)
     }
 
     /** Envía al tablero lo que suena (o tu nombre si no suena nada y lo activaste). */
@@ -161,13 +155,13 @@ class MusicBridge(
         val pkt: ByteArray
         if (now < alertEnd) {
             val t = tick - alertTick0
-            pkt = Cluster.music(window(alertTitle, t), window(alertText, t), true, volChar(), percent = 0)
+            pkt = Cluster.music(window(alertTitle, t), window(alertText, t), true, volChar())
         } else {
             if (alertActive() || navActive()) return
             val i = info.value
             pkt = when {
                 store.forwardMusic && i != null && i.title.isNotBlank() ->
-                    Cluster.music(window(i.title, tick), window(i.artist.ifBlank { i.album }, tick), i.playing, volChar(), percent = percent(i))
+                    Cluster.music(window(i.title, tick), window(i.artist.ifBlank { i.album }, tick), i.playing, volChar())
                 store.nameOnCluster && store.ownerName.isNotBlank() ->
                     Cluster.music(store.ownerName, "HUNK 250R", false, volChar(), session = false)
                 else -> return

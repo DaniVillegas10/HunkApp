@@ -50,11 +50,9 @@ object Cluster {
      * (la app oficial pone 0 en "sesión" cuando encuentra una sesión de música activa)
      */
     fun music(
-        title: String?, artist: String?, playing: Boolean, volChar: Char, session: Boolean = true, percent: Int = 100
+        title: String?, artist: String?, playing: Boolean, volChar: Char, session: Boolean = true
     ): ByteArray {
-        // El byte de progreso es el porcentaje de la canción (0-100) tal cual; evitamos el 10 (salto de línea).
-        val p = percent.coerceIn(0, 100).let { if (it == 10) 11 else it }
-        return msg("9" + f20(title) + f20(artist) + "0" + (if (session) "0" else "1") + (if (playing) "0" else "1") + p.toChar() + volChar)
+        return msg("9" + f20(title) + f20(artist) + "0" + (if (session) "0" else "1") + (if (playing) "0" else "1") + "d" + volChar)
     }
 
     /** Hora de llamada: "0" + horas(1) + minutos(2) + segundos(2). */

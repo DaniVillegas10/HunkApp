@@ -24,10 +24,11 @@ class NotifListener : NotificationListenerService() {
             n.category == Notification.CATEGORY_MESSAGE || (n.category == null && pkg in MSG_APPS)
 
         @Volatile private var callNotif: StatusBarNotification? = null
+        @Volatile private var dialerNotif: StatusBarNotification? = null
 
         /** Pulsa "Contestar" o "Colgar" en la notificación de la llamada (botones del manubrio). */
         fun pressCallAction(answer: Boolean) {
-            val actions = callNotif?.notification?.actions ?: return
+            val actions = (callNotif ?: dialerNotif)?.notification?.actions ?: return
             val re = if (answer) ANSWER else DECLINE
             val a = actions.firstOrNull { re.containsMatchIn(it.title ?: "") } ?: return
             try { a.actionIntent.send() } catch (e: Exception) { }
@@ -56,6 +57,7 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.key == dialerNotif?.key) dialerNotif = null
         if (sbn.packageName in VOIP && sbn.key == callNotif?.key) {
             callNotif = null
             HunkApp.instance.phone.voipCall(0, "")
@@ -64,7 +66,12 @@ class NotifListener : NotificationListenerService() {
     }
 
     private fun checkCall(sbn: StatusBarNotification) {
-        if (sbn.packageName !in VOIP) return
+        if (sbn.packageName !in VOIP) {
+            // Llamada normal: guardar su notificación para poder pulsar "Contestar" desde el manubrio
+            val dn = sbn.notification
+            if (dn.category == Notification.CATEGORY_CALL && dn.actions?.any { ANSWER.containsMatchIn(it.title ?: "") } == true) dialerNotif = sbn
+            return
+        }
         val n = sbn.notification
         if (n.category != Notification.CATEGORY_CALL) return
         val ex = n.extras
