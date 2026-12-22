@@ -97,7 +97,7 @@ fun ScanScreen(ble: BleController) {
 }
 
 @Composable
-fun DeviceScreen(ble: BleController) {
+fun ColumnScope.DeviceScreen(ble: BleController) {
     val chars by ble.chars.collectAsState()
     val log by ble.log.collectAsState()
     val ctx = LocalContext.current
