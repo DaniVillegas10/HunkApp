@@ -70,6 +70,13 @@ object Routing {
         }
     }
 
+    /** Nombre de un punto del mapa (geocodificación inversa). */
+    suspend fun reverse(p: Pt): String = withContext(Dispatchers.IO) {
+        val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=es&zoom=18" +
+                "&lat=${p.lat}&lon=${p.lon}"
+        JSONObject(http(url)).optString("display_name", "")
+    }
+
     suspend fun route(from: Pt, to: Pt): Route = withContext(Dispatchers.IO) {
         val url = "https://router.project-osrm.org/route/v1/driving/" +
                 "${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson&steps=true"

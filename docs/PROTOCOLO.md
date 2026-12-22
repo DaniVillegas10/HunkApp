@@ -83,3 +83,16 @@ Implementado en `PhoneBridge.onBike`. La moto no emite datos por sí sola al mov
 - Cómo se ven en el tablero los mensajes `7` (llamada activa/saliente) y la navegación `1`.
 - Cómo limpia el tablero la navegación al cancelar (se envía `H` con distancia 0).
 - Mensajes de música (`9`) y batería/red (`3`).
+
+## Variante "con música" (clusters con función de música)
+
+Algunos tableros (como el de la Hunk 250R según las pruebas) usan una variante:
+
+- **Navegación**: `a`/`p` en minúscula, `m` en minúscula en lugar de `M`, y después del indicador GPS
+  se añade `~~~~~` `~` `~~~~` `~` `04` + nombre de la calle. Si no hay GPS el paquete termina en el indicador.
+- **Llamada entrante**: `\n7` + nombre(18, relleno `~`) + `1` + 18×`~` + `0` + 6×`~` + `d\n`.
+- **Música**: `\n9` + título(20) + artista(20) + `0` + activo(1) + estado(0=reproduciendo, 1=pausa) + `d` + volumen.
+- **Eventos del manubrio**: `data[2]` = 10 contestar, 15 colgar, 35 play/pausa, `(` siguiente,
+  `-` anterior, `A` subir volumen, `F` bajar volumen, `2` silencio.
+
+La app permite elegir el tipo en Ajustes, Tipo de tablero.

@@ -7,7 +7,10 @@ import android.service.notification.StatusBarNotification
 /** Cuenta los mensajes sin leer (SMS, WhatsApp, etc.) para mostrarlos en el tablero. */
 class NotifListener : NotificationListenerService() {
 
-    override fun onListenerConnected() { recount() }
+    override fun onListenerConnected() {
+        recount()
+        HunkApp.instance.music.start()   // ya hay acceso: empezar a leer Spotify, etc.
+    }
     override fun onNotificationPosted(sbn: StatusBarNotification) { recount() }
     override fun onNotificationRemoved(sbn: StatusBarNotification) { recount() }
 

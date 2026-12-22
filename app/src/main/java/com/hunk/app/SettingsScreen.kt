@@ -131,6 +131,51 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
                 SettingRow("Grabar viajes automáticamente", "Y guardar dónde dejaste la moto", autoTrips) {
                     autoTrips = it; app.store.autoTrips = it
                 }
+                HorizontalDivider(color = C.line)
+                var fwdMusic by remember { mutableStateOf(app.store.forwardMusic) }
+                SettingRow("Mostrar la música en el tablero", "Título y artista de Spotify u otra app", fwdMusic) {
+                    fwdMusic = it; app.store.forwardMusic = it
+                }
+            }
+        }
+
+        item { SectionLabel("Tipo de tablero") }
+        item {
+            var music by remember { mutableStateOf(app.store.clusterMusic) }
+            Panel {
+                Text(
+                    "Cambia el formato de la navegación y de las llamadas. Si en el tablero ves solo la hora de llegada " +
+                            "o algo incompleto, prueba el otro tipo (abajo, en Diagnóstico, hay botones de prueba).",
+                    color = C.muted, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(music, { music = true; app.store.clusterMusic = true }, label = { Text("Con música") })
+                    FilterChip(!music, { music = false; app.store.clusterMusic = false }, label = { Text("Estándar") })
+                }
+            }
+        }
+
+        item { SectionLabel("Kilometraje y servicio") }
+        item {
+            var odo by remember { mutableStateOf("%.0f".format(app.store.odometerM / 1000)) }
+            var interval by remember { mutableIntStateOf(app.store.serviceIntervalKm) }
+            Panel {
+                OutlinedTextField(
+                    odo, { v ->
+                        odo = v.filter { it.isDigit() }.take(7)
+                        odo.toDoubleOrNull()?.let { app.store.odometerM = it * 1000 }
+                    },
+                    label = { Text("Kilometraje actual (km)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Servicio cada", color = C.muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1000, 2000, 3000, 5000).forEach { km ->
+                        FilterChip(interval == km, { interval = km; app.store.serviceIntervalKm = km }, label = { Text("$km km") })
+                    }
+                }
             }
         }
 
@@ -186,15 +231,29 @@ private fun Diagnostics() {
             Button({ app.ble.sendText(msg) }, shape = RoundedCornerShape(12.dp)) { Text("Enviar") }
         }
         Spacer(Modifier.height(8.dp))
+        Text("Llamadas", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AssistChip({ app.ble.send(Cluster.incoming("Prueba")) }, { Text("Llamada") })
-            AssistChip({ app.ble.send(Cluster.missed(3)) }, { Text("Perdidas") })
-            AssistChip({ app.ble.send(Cluster.unread(3)) }, { Text("SMS") })
+            AssistChip({ app.ble.send(Cluster.incoming("Prueba")) }, { Text("Tipo 2") })
+            AssistChip({ app.ble.send(Cluster.incomingMusic("Prueba")) }, { Text("Tipo 7 (música)") })
+            AssistChip({ app.ble.send(Cluster.noCall()) }, { Text("Colgar") })
+        }
+        Text("Navegación (giro a la izquierda en 250 m)", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_LEFT, 250.0, 14, 35, 1, false, music = false)) }, { Text("Formato estándar") })
+            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_LEFT, 250.0, 14, 35, 1, false, music = true, street = "Avenida Prueba")) }, { Text("Formato música") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_LEFT, 250.0, 14, 35, 1)) }, { Text("Giro izq.") })
-            AssistChip({ app.ble.send(Cluster.nav(Maneuver.ROUNDABOUT_RIGHT, 1500.0, 14, 35, 2)) }, { Text("Glorieta") })
-            AssistChip({ app.ble.send(Cluster.noCall()); app.ble.send(Cluster.navDone()) }, { Text("Limpiar") })
+            AssistChip({ app.ble.send(Cluster.nav(Maneuver.ROUNDABOUT_RIGHT, 1500.0, 14, 35, 2, false, music = app.store.clusterMusic)) }, { Text("Glorieta") })
+            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_RIGHT, 80.0, 9, 5, 1, false, music = app.store.clusterMusic)) }, { Text("Der. 80 m") })
+        }
+        Text("Otros", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistChip({ app.ble.send(Cluster.missed(3)) }, { Text("Perdidas 3") })
+            AssistChip({ app.ble.send(Cluster.unread(3)) }, { Text("SMS 3") })
+            AssistChip({ app.ble.send(Cluster.music("Cancion de prueba", "Artista", true, 'g')) }, { Text("Música") })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistChip({ app.phone.clearCluster() }, { Text("Limpiar todo") })
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

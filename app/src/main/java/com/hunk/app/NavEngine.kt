@@ -2,6 +2,7 @@ package com.hunk.app
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.Calendar
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -44,6 +45,9 @@ class NavEngine(
     /** Se consulta para pausar la navegación en el tablero durante una llamada. */
     var callActive: () -> Boolean = { false }
 
+    /** Tipo de tablero (cambia el formato del paquete de navegación). */
+    var musicCluster: () -> Boolean = { true }
+
     private var job: Job? = null
     private var lastIdx = 0
     private var offCount = 0
@@ -61,14 +65,29 @@ class NavEngine(
                 var waited = 0
                 while (from == null && waited < 8000) { delay(500); waited += 500; from = gps.fix.value }
                 if (from == null) {
-                    preview.value = Preview(dest, loading = false, error = "Sin ubicación GPS. Activa la ubicación e inténtalo de nuevo.")
+                    finishPreview(dest, null, "Sin ubicación GPS. Activa la ubicación e inténtalo de nuevo.")
                     return@launch
                 }
                 val r = Routing.route(from.pt, dest.pt)
-                preview.value = Preview(dest, r, loading = false)
+                finishPreview(dest, r, null)
             } catch (e: Exception) {
-                preview.value = Preview(dest, loading = false, error = "No se pudo calcular la ruta (${e.message ?: "sin conexión"}).")
+                finishPreview(dest, null, "No se pudo calcular la ruta (${e.message ?: "sin conexión"}).")
             } finally { gps.release("plan") }
+        }
+    }
+
+    /** Cierra la vista previa con el resultado, salvo que el usuario ya la cancelara o eligiera otro punto. */
+    private fun finishPreview(dest: Place, route: Route?, error: String?) {
+        preview.update { cur ->
+            if (cur == null || cur.dest.lat != dest.lat || cur.dest.lon != dest.lon) cur
+            else Preview(cur.dest, route, loading = false, error = error)
+        }
+    }
+
+    /** Pone el nombre real al punto elegido en el mapa (cuando llega la geocodificación inversa). */
+    fun renamePreview(lat: Double, lon: Double, name: String) {
+        preview.update { cur ->
+            if (cur != null && cur.dest.lat == lat && cur.dest.lon == lon) cur.copy(dest = cur.dest.copy(name = name)) else cur
         }
     }
 
@@ -93,7 +112,7 @@ class NavEngine(
     fun stop() {
         job?.cancel(); job = null
         gps.release("nav")
-        if (state.value.active) ble.send(Cluster.navDone(), "nav")
+        if (state.value.active) ble.send(Cluster.navDone(musicCluster()), "nav")
         state.value = NavState()
         lastPacket = null
     }
@@ -133,7 +152,7 @@ class NavEngine(
         if (remaining < 25.0) {
             state.value = st.copy(step = next, toNext = 0.0, remaining = 0.0, etaMs = now, arrived = true, kmh = f.kmh.toDouble())
             arrivedAt = now
-            ble.send(Cluster.nav(Maneuver.ARRIVE, 0.0, hour(now), minute(now)), "nav")
+            ble.send(Cluster.nav(Maneuver.ARRIVE, 0.0, hour(now), minute(now), music = musicCluster()), "nav")
             return
         }
 
@@ -145,7 +164,7 @@ class NavEngine(
 
         // --- enviar al tablero (no durante una llamada) ---
         if (callActive() || st.rerouting || next == null) return
-        val pkt = Cluster.nav(next.m, toNext, hour(etaMs), minute(etaMs), next.exit, lost)
+        val pkt = Cluster.nav(next.m, toNext, hour(etaMs), minute(etaMs), next.exit, lost, musicCluster(), next.street)
         val changed = lastPacket == null || !lastPacket.contentEquals(pkt)
         if (changed && now - lastSentAt >= 1000 || now - lastSentAt >= 5000) {
             if (ble.send(pkt, "nav")) { lastPacket = pkt; lastSentAt = now }
@@ -155,7 +174,10 @@ class NavEngine(
     private fun reroute(f: Fix) {
         val dest = state.value.dest ?: return
         state.value = state.value.copy(rerouting = true)
-        ble.send(Cluster.nav(Maneuver.WRONG_ROUTE, 0.0, hour(System.currentTimeMillis()), minute(System.currentTimeMillis())), "nav")
+        ble.send(
+            Cluster.nav(Maneuver.WRONG_ROUTE, 0.0, hour(System.currentTimeMillis()), minute(System.currentTimeMillis()), music = musicCluster()),
+            "nav"
+        )
         scope.launch {
             try {
                 val r = Routing.route(f.pt, dest.pt)

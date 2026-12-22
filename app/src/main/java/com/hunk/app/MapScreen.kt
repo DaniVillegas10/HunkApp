@@ -32,6 +32,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.lazy.LazyRow
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
@@ -82,6 +85,21 @@ fun MapScreen() {
     var msg by remember { mutableStateOf<String?>(null) }
     var follow by remember { mutableStateOf(true) }
     var recenter by remember { mutableIntStateOf(0) }
+    var favTick by remember { mutableIntStateOf(0) }
+
+    // Mantener presionado un punto del mapa => calcular el viaje hasta ahí.
+    val onLongPress: (Pt) -> Unit = { pt ->
+        if (!nav.active) {
+            results = emptyList(); msg = null; query = ""
+            app.nav.planTo(Place("Punto seleccionado", pt.lat, pt.lon))
+            scope.launch {
+                try {
+                    val n = Routing.reverse(pt)
+                    if (n.isNotBlank()) app.nav.renamePreview(pt.lat, pt.lon, n)
+                } catch (e: Exception) { }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         app.gps.acquire("map")
@@ -111,7 +129,7 @@ fun MapScreen() {
         OsmMap(
             Modifier.fillMaxSize(), route, dest, fix,
             follow = follow && (nav.active || preview == null && fix != null && recenter > 0),
-            recenter = recenter, navigating = nav.active, onPan = { follow = false }
+            recenter = recenter, navigating = nav.active, onPan = { follow = false }, onLongPress = onLongPress
         )
 
         // ---------- Buscador ----------
@@ -136,6 +154,37 @@ fun MapScreen() {
                     Spacer(Modifier.height(8.dp))
                     Surface(shape = RoundedCornerShape(14.dp), color = C.surface2) {
                         Text(it, Modifier.padding(12.dp), color = C.amber, fontSize = 13.sp)
+                    }
+                }
+                if (results.isEmpty() && query.isBlank()) {
+                    val favs = remember(favTick) { app.store.favorites() }
+                    val parking = remember(favTick) { app.store.parking }
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (parking != null) item {
+                            AssistChip(
+                                onClick = { app.nav.planTo(Place("Mi moto", parking.lat, parking.lon)) },
+                                label = { Text("Mi moto") },
+                                leadingIcon = { Icon(Icons.Rounded.LocalParking, null, Modifier.size(18.dp), tint = C.amber) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = C.surface)
+                            )
+                        }
+                        items(favs) { f ->
+                            AssistChip(
+                                onClick = { app.nav.planTo(f) },
+                                label = { Text(f.title, maxLines = 1) },
+                                leadingIcon = { Icon(Icons.Rounded.Star, null, Modifier.size(18.dp), tint = C.amber) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = C.surface)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Surface(shape = RoundedCornerShape(14.dp), color = C.surface.copy(alpha = 0.92f)) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.TouchApp, null, Modifier.size(18.dp), tint = C.accent)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Mantén presionado en el mapa para elegir un punto", color = C.muted, fontSize = 12.sp)
+                        }
                     }
                 }
                 if (results.isNotEmpty()) {
@@ -231,9 +280,17 @@ fun MapScreen() {
                 shape = RoundedCornerShape(28.dp), color = C.surface, shadowElevation = 12.dp
             ) {
                 Column(Modifier.padding(20.dp)) {
-                    Text(p.dest.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (p.dest.subtitle.isNotBlank())
-                        Text(p.dest.subtitle, color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val isFav = remember(p.dest, favTick) { app.store.isFavorite(p.dest) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.dest.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (p.dest.subtitle.isNotBlank())
+                                Text(p.dest.subtitle, color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton({ app.store.toggleFavorite(p.dest); favTick++ }) {
+                            Icon(if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder, "Favorito", tint = if (isFav) C.amber else C.muted)
+                        }
+                    }
                     Spacer(Modifier.height(14.dp))
                     when {
                         p.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -288,11 +345,21 @@ private fun Stat(label: String, value: String) {
 @Composable
 private fun OsmMap(
     modifier: Modifier, route: Route?, dest: Place?, me: Fix?,
-    follow: Boolean, recenter: Int, navigating: Boolean, onPan: () -> Unit
+    follow: Boolean, recenter: Int, navigating: Boolean, onPan: () -> Unit, onLongPress: (Pt) -> Unit
 ) {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val panCallback by rememberUpdatedState(onPan)
+    val longCallback by rememberUpdatedState(onLongPress)
+    val events = remember {
+        MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint?) = false
+            override fun longPressHelper(p: GeoPoint?): Boolean {
+                if (p != null) longCallback(Pt(p.latitude, p.longitude))
+                return true
+            }
+        })
+    }
 
     val map = remember {
         MapView(ctx).apply {
@@ -361,6 +428,7 @@ private fun OsmMap(
 
     AndroidView(factory = { map }, modifier = modifier, update = { m ->
         m.overlays.clear()
+        m.overlays.add(events)
         line?.let { m.overlays.add(it) }
         destMarker?.let { m.overlays.add(it) }
         me?.let { f ->

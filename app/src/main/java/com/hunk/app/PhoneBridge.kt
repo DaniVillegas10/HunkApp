@@ -6,12 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
-import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,11 +27,14 @@ class PhoneBridge(
     private val app: Context,
     private val ble: BleController,
     private val store: Store,
+    private val music: MusicBridge,
     private val scope: CoroutineScope
 ) {
     val callActive = MutableStateFlow(false)
     val missed = MutableStateFlow(store.missedCalls)
     val unread = MutableStateFlow(0)
+    /** Último botón del manubrio recibido (para descubrir qué botón hace qué). */
+    val lastBikeEvent = MutableStateFlow<String?>(null)
 
     private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var who = "Unknown"
@@ -37,6 +43,7 @@ class PhoneBridge(
     private var ringJob: Job? = null
     private var activeJob: Job? = null
     private var lastUnreadSent = -1
+    private var lastMissedSent = -1
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(app, p) == PackageManager.PERMISSION_GRANTED
 
@@ -54,12 +61,22 @@ class PhoneBridge(
             ContextCompat.RECEIVER_EXPORTED
         )
         scope.launch { ble.incoming.collect { onBike(it) } }
-        // Al conectar, enviar el estado actual de mensajes
+        // Al conectar: sincronizar mensajes y llamadas perdidas (esto también limpia el icono pegado).
         scope.launch {
             ble.conn.collect { c ->
-                if (c == Conn.READY) { lastUnreadSent = -1; pushUnread() } else lastUnreadSent = -1
+                lastUnreadSent = -1; lastMissedSent = -1
+                if (c == Conn.READY) { pushUnread(); syncMissed(force = true) }
             }
         }
+        // Llamadas perdidas = las del registro del teléfono (se actualiza solo al revisarlas).
+        try {
+            app.contentResolver.registerContentObserver(
+                CallLog.Calls.CONTENT_URI, true,
+                object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) { syncMissed() }
+                }
+            )
+        } catch (e: SecurityException) { }
     }
 
     // ---------- Llamadas ----------
@@ -72,6 +89,8 @@ class PhoneBridge(
         } catch (e: Exception) { null }
     }
 
+    private fun ringPacket() = if (store.clusterMusic) Cluster.incomingMusic(who) else Cluster.incoming(who)
+
     private fun handle(state: String, number: String?) {
         if (!store.forwardCalls) return
         when (state) {
@@ -80,7 +99,7 @@ class PhoneBridge(
                 if (!number.isNullOrBlank()) who = contactName(number) ?: number
                 if (ringJob?.isActive != true) {
                     ringJob = scope.launch {
-                        while (isActive) { ble.send(Cluster.incoming(who), "call"); delay(1000) }
+                        while (isActive) { ble.send(ringPacket(), "call"); delay(1000) }
                     }
                 }
             }
@@ -101,13 +120,18 @@ class PhoneBridge(
             TelephonyManager.EXTRA_STATE_IDLE -> {
                 ringJob?.cancel(); activeJob?.cancel()
                 val wasCall = wasRinging || callActive.value
-                if (wasRinging && !answered) {
-                    store.missedCalls = (store.missedCalls + 1).coerceAtMost(99)
-                    missed.value = store.missedCalls
-                    ble.send(Cluster.noCall(), "call")
-                    ble.send(Cluster.missed(missed.value), "missed")
-                } else if (wasCall) ble.send(Cluster.noCall(), "call")
+                val wasMissed = wasRinging && !answered
                 wasRinging = false; answered = false; callActive.value = false; who = "Unknown"
+                if (wasCall) ble.send(Cluster.noCall(), "call")
+                if (wasMissed) {
+                    if (!has(Manifest.permission.READ_CALL_LOG)) {
+                        // Sin acceso al registro: contamos nosotros
+                        store.missedCalls = (store.missedCalls + 1).coerceAtMost(99)
+                        syncMissed(force = true)
+                    } else scope.launch { delay(1500); syncMissed(force = true) }
+                }
+                // Reanudar música en el tablero tras la llamada
+                scope.launch { delay(800); music.push() }
             }
         }
     }
@@ -117,10 +141,38 @@ class PhoneBridge(
         return Cluster.volChar(audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL) * 100 / max)
     }
 
+    // ---------- Llamadas perdidas ----------
+    /** Perdidas sin revisar desde la última limpieza (registro del teléfono si hay permiso). */
+    private fun currentMissed(): Int {
+        if (!has(Manifest.permission.READ_CALL_LOG)) return store.missedCalls
+        return try {
+            app.contentResolver.query(
+                CallLog.Calls.CONTENT_URI, arrayOf(CallLog.Calls._ID),
+                "${CallLog.Calls.TYPE}=? AND ${CallLog.Calls.NEW}=1 AND ${CallLog.Calls.DATE}>?",
+                arrayOf(CallLog.Calls.MISSED_TYPE.toString(), store.missedClearedAt.toString()), null
+            )?.use { it.count } ?: store.missedCalls
+        } catch (e: Exception) { store.missedCalls }
+    }
+
+    fun syncMissed(force: Boolean = false) {
+        val n = currentMissed().coerceIn(0, 99)
+        missed.value = n
+        if (!force && n == lastMissedSent) return
+        if (ble.send(Cluster.missed(n), "missed")) lastMissedSent = n
+    }
+
+    /** Pone en cero el contador y limpia el icono en el tablero. */
     fun resetMissed() {
         store.missedCalls = 0
-        missed.value = 0
-        ble.send(Cluster.missed(0), "missed")
+        store.missedClearedAt = System.currentTimeMillis()
+        syncMissed(force = true)
+    }
+
+    /** Limpia llamada, perdidas y navegación en el tablero. */
+    fun clearCluster() {
+        resetMissed()
+        ble.send(Cluster.noCall(), "call")
+        ble.send(Cluster.navDone(store.clusterMusic), "nav")
     }
 
     // ---------- Mensajes ----------
@@ -137,27 +189,27 @@ class PhoneBridge(
     }
 
     // ---------- Botones del manubrio ----------
-    private fun key(code: Int) {
-        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-    }
+    private fun report(text: String) { lastBikeEvent.value = text }
 
     private fun onBike(data: ByteArray) {
-        if (!store.handlebar || data.size < 3) return
+        if (data.size < 3) return
+        val code = data[2].toInt() and 0xFF
         val tm = app.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
         val canTelecom = has(Manifest.permission.ANSWER_PHONE_CALLS)
+        if (!store.handlebar) { report("Botón recibido (código $code), control desactivado"); return }
         try {
-            when (data[2].toInt() and 0xFF) {
-                10 -> if (canTelecom) tm.acceptRingingCall()
-                15 -> if (canTelecom && callActive.value) tm.endCall()
-                35 -> key(if (audio.isMusicActive) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY)
-                '('.code -> key(KeyEvent.KEYCODE_MEDIA_NEXT)
-                '-'.code -> key(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                '7'.code -> audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_RAISE, 0)
-                '<'.code -> audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_LOWER, 0)
-                'A'.code -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0)
-                'F'.code -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
-                '2'.code -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+            when (code) {
+                10 -> { report("Contestar llamada"); if (canTelecom) tm.acceptRingingCall() }
+                15 -> { report("Colgar llamada"); if (canTelecom && callActive.value) tm.endCall() }
+                35 -> { report("Reproducir / pausar"); music.playPause() }
+                '('.code -> { report("Siguiente canción"); music.next() }
+                '-'.code -> { report("Canción anterior"); music.previous() }
+                '7'.code -> { report("Subir volumen de llamada"); audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_RAISE, 0) }
+                '<'.code -> { report("Bajar volumen de llamada"); audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, AudioManager.ADJUST_LOWER, 0) }
+                'A'.code -> { report("Subir volumen"); music.volumeUp() }
+                'F'.code -> { report("Bajar volumen"); music.volumeDown() }
+                '2'.code -> { report("Silenciar / activar sonido"); music.toggleMute() }
+                else -> report("Botón desconocido (código $code)")
             }
         } catch (e: SecurityException) { }
     }

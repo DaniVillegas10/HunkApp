@@ -54,6 +54,56 @@ class Store(ctx: Context) {
         get() = p.getInt("missed", 0)
         set(v) { p.edit().putInt("missed", v).apply() }
 
+    /** Momento desde el cual se cuentan las llamadas perdidas (al "limpiar" se actualiza). */
+    var missedClearedAt: Long
+        get() = p.getLong("missedClearedAt", 0L)
+        set(v) { p.edit().putLong("missedClearedAt", v).apply() }
+
+    /** Tipo de tablero: con música (true) o estándar (false). Cambia el formato de varios mensajes. */
+    var clusterMusic: Boolean
+        get() = p.getBoolean("clusterMusic", true)
+        set(v) { p.edit().putBoolean("clusterMusic", v).apply() }
+
+    var forwardMusic: Boolean
+        get() = p.getBoolean("fwdMusic", true)
+        set(v) { p.edit().putBoolean("fwdMusic", v).apply() }
+
+    // ---- Kilometraje y servicio ----
+    var odometerM: Double
+        get() = Double.fromBits(p.getLong("odo", 0.0.toBits()))
+        set(v) { p.edit().putLong("odo", v.toBits()).apply() }
+
+    var lastServiceM: Double
+        get() = Double.fromBits(p.getLong("svcAt", 0.0.toBits()))
+        set(v) { p.edit().putLong("svcAt", v.toBits()).apply() }
+
+    var serviceIntervalKm: Int
+        get() = p.getInt("svcInt", 3000)
+        set(v) { p.edit().putInt("svcInt", v).apply() }
+
+    // ---- Lugares favoritos ----
+    fun favorites(): List<Place> {
+        val raw = p.getString("favs", null) ?: return emptyList()
+        return try {
+            val a = JSONArray(raw)
+            (0 until a.length()).map { val o = a.getJSONObject(it); Place(o.getString("n"), o.getDouble("a"), o.getDouble("o")) }
+        } catch (e: Exception) { emptyList() }
+    }
+
+    private fun saveFavs(l: List<Place>) {
+        val a = JSONArray()
+        l.forEach { a.put(JSONObject().put("n", it.name).put("a", it.lat).put("o", it.lon)) }
+        p.edit().putString("favs", a.toString()).apply()
+    }
+
+    fun isFavorite(pl: Place) = favorites().any { haversine(it.pt, pl.pt) < 30.0 }
+
+    fun toggleFavorite(pl: Place) {
+        val cur = favorites()
+        val hit = cur.firstOrNull { haversine(it.pt, pl.pt) < 30.0 }
+        saveFavs(if (hit != null) cur - hit else (cur + pl).takeLast(30))
+    }
+
     var parking: Parking?
         get() = if (p.contains("pLat")) Parking(
             Double.fromBits(p.getLong("pLat", 0)), Double.fromBits(p.getLong("pLon", 0)), p.getLong("pTime", 0)

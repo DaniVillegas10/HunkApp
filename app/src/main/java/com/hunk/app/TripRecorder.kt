@@ -72,6 +72,7 @@ class TripRecorder(
         if (start != 0L && dist >= 300.0) {
             val keep = if (pts.size > 1500) pts.filterIndexed { i, _ -> i % (pts.size / 1500 + 1) == 0 } else pts.toList()
             store.addTrip(Trip(start, start, System.currentTimeMillis(), dist, maxKmh, keep))
+            store.odometerM += dist
         }
         reset()
         version.value++

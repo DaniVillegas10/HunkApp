@@ -12,6 +12,7 @@ class HunkApp : Application() {
     lateinit var store: Store
     lateinit var gps: Gps
     lateinit var ble: BleController
+    lateinit var music: MusicBridge
     lateinit var phone: PhoneBridge
     lateinit var nav: NavEngine
     lateinit var trips: TripRecorder
@@ -22,10 +23,15 @@ class HunkApp : Application() {
         store = Store(this)
         gps = Gps(this)
         ble = BleController(this, store)
-        phone = PhoneBridge(this, ble, store, scope)
+        music = MusicBridge(this, ble, store, scope) { phone.callActive.value }
+        phone = PhoneBridge(this, ble, store, music, scope)
         nav = NavEngine(ble, gps, scope)
         nav.callActive = { phone.callActive.value }
+        nav.musicCluster = { store.clusterMusic }
         trips = TripRecorder(store, ble, gps, scope)
+
+        // Si ya tiene acceso a notificaciones, empezar a leer la música.
+        if (Perms.notifAccess(this)) music.start()
 
         Configuration.getInstance().apply {
             userAgentValue = "HunkApp/1.0"

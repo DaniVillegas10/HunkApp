@@ -31,7 +31,25 @@ object Cluster {
     /** Relleno de la app oficial: termina en 18 caracteres con "~". */
     private fun p18(s: String) = if (s.length <= 17) s + "~".repeat(18 - s.length) else s
 
+    /** Llamada entrante en tableros estándar. */
     fun incoming(who: String) = msg("2" + ascii(who).ifBlank { "Unknown" })
+
+    /** Llamada entrante en tableros con música (formato "7", estado 1 = timbrando). */
+    fun incomingMusic(who: String): ByteArray {
+        val f = p18(ascii(who).ifBlank { "Unknown" })
+        return msg("7" + f + "1" + "~".repeat(18) + "0" + "~".repeat(6) + "d")
+    }
+
+    private fun f20(s: String?): String {
+        val a = ascii(s ?: "", 20)
+        return if (a.isEmpty()) "Unknown~~~~~~~~~~~~~" else a.padEnd(20, '~')
+    }
+
+    /**
+     * Música: "9" + título(20) + artista(20) + "0" + activo(1) + estado(0=reproduciendo,1=pausa) + "d" + volumen(1)
+     */
+    fun music(title: String?, artist: String?, playing: Boolean, volChar: Char): ByteArray =
+        msg("9" + f20(title) + f20(artist) + "0" + "1" + (if (playing) "0" else "1") + "d" + volChar)
 
     /** Hora de llamada: "0" + horas(1) + minutos(2) + segundos(2). */
     fun callTime(elapsedSec: Int): String {
@@ -67,7 +85,10 @@ object Cluster {
      * Navegación giro a giro (17 caracteres tras el tipo):
      * "1" + dirección + distancia(5) + unidad + hh + A/P + mm + "M" + salida rotonda(2) + gps(0/1)
      */
-    fun nav(m: Maneuver, distM: Double, etaHour24: Int, etaMin: Int, exit: Int = 1, gpsLost: Boolean = false): ByteArray {
+    fun nav(
+        m: Maneuver, distM: Double, etaHour24: Int, etaMin: Int, exit: Int = 1, gpsLost: Boolean = false,
+        music: Boolean = false, street: String = ""
+    ): ByteArray {
         val km = distM > 999.0
         val value = if (km) {
             val d = Math.rint(distM / 100.0) / 10.0
@@ -79,12 +100,20 @@ object Cluster {
         var hh = etaHour24
         val ap: Char
         if (hh > 12) { hh -= 12; ap = 'P' } else ap = if (hh == 12) 'P' else 'A'
-        val body = "1" + dir + dist5 + unit + "%02d".format(Locale.US, hh) + ap +
-                "%02d".format(Locale.US, etaMin) + "M" + "%02d".format(Locale.US, exit.coerceIn(0, 99)) +
-                (if (gpsLost) "1" else "0")
+        val hh2 = "%02d".format(Locale.US, hh)
+        val mm2 = "%02d".format(Locale.US, etaMin)
+        val ex2 = "%02d".format(Locale.US, exit.coerceIn(0, 99))
+        val body = if (!music) {
+            // Tablero estándar
+            "1" + dir + dist5 + unit + hh2 + ap + mm2 + "M" + ex2 + (if (gpsLost) "1" else "0")
+        } else {
+            // Tablero con música: a/p y m en minúscula + campos extra (la app oficial manda relleno "~")
+            "1" + dir + dist5 + unit + hh2 + ap.lowercaseChar() + mm2 + "m" + ex2 +
+                    (if (gpsLost) "1" else "0" + "~~~~~" + "~" + "~~~~" + "~" + "04" + ascii(street, 18).padEnd(18, ' '))
+        }
         return msg(body)
     }
 
     /** Fin de viaje / limpiar navegación. */
-    fun navDone() = nav(Maneuver.ARRIVE, 0.0, 12, 0)
+    fun navDone(music: Boolean = false) = nav(Maneuver.ARRIVE, 0.0, 12, 0, music = music)
 }

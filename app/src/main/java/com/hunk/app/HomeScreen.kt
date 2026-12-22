@@ -152,6 +152,72 @@ fun HomeScreen(onGoMap: () -> Unit, needPermissions: () -> Boolean, askPermissio
             }
         }
 
+        // ---- Música ----
+        item { SectionLabel("Música") }
+        item { MusicCard() }
+
+        // ---- Manubrio y tablero ----
+        item {
+            val bike by app.phone.lastBikeEvent.collectAsState()
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Rounded.SportsMotorsports, C.accent, 38)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Último botón del manubrio", color = C.muted, fontSize = 12.sp)
+                        Text(
+                            bike ?: "Presiona un botón de la moto para ver qué hace",
+                            fontWeight = FontWeight.SemiBold, color = if (bike != null) C.text else C.muted
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { app.phone.clearCluster() }, modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) { Icon(Icons.Rounded.CleaningServices, null); Spacer(Modifier.width(8.dp)); Text("Limpiar tablero") }
+            }
+        }
+
+        // ---- Servicio por kilometraje ----
+        item {
+            val tick = rememberResumeTick()
+            val odo = remember(ver, tick, conn) { app.store.odometerM }
+            val base = remember(ver, tick, conn) { app.store.lastServiceM }
+            var local by remember { mutableIntStateOf(0) }
+            val interval = remember(tick, local) { app.store.serviceIntervalKm * 1000.0 }
+            val used = (odo - base).coerceAtLeast(0.0)
+            val left = interval - used
+            val overdue = left < 0
+            SectionLabel("Mantenimiento")
+            Spacer(Modifier.height(6.dp))
+            Panel {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Rounded.Build, if (overdue) C.red else C.green, 42)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (overdue) "Servicio vencido por ${fmtDist(-left)}" else "Próximo servicio en ${fmtDist(left)}",
+                            fontWeight = FontWeight.SemiBold, color = if (overdue) C.red else C.text
+                        )
+                        Text("Kilometraje registrado: ${fmtDist(odo)}", color = C.muted, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { (used / interval).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                    color = if (overdue) C.red else if (left < interval * 0.15) C.amber else C.green,
+                    trackColor = C.surface2
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { app.store.lastServiceM = app.store.odometerM; local++ },
+                    shape = RoundedCornerShape(14.dp)
+                ) { Text("Ya hice el servicio") }
+            }
+        }
+
         // ---- Estacionamiento ----
         item {
             val parking = remember(ver, conn) { app.store.parking }
@@ -271,4 +337,65 @@ fun DevicePicker(onDismiss: () -> Unit, onPick: (FoundDevice) -> Unit) {
             }
         }
     )
+}
+
+@Composable
+private fun MusicCard() {
+    val app = HunkApp.instance
+    val ctx = LocalContext.current
+    val info by app.music.info.collectAsState()
+    val vol by app.music.volume.collectAsState()
+    val tick = rememberResumeTick()
+    val access = remember(tick) { Perms.notifAccess(ctx) }
+
+    LaunchedEffect(Unit) { while (true) { app.music.readVolume(); kotlinx.coroutines.delay(1500) } }
+    LaunchedEffect(access) { if (access) app.music.start() }
+
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Rounded.MusicNote, C.teal, 44)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    info?.title?.ifBlank { "Reproduciendo" } ?: "Nada sonando",
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+                Text(
+                    when {
+                        info != null -> (info!!.artist.ifBlank { info!!.album }).let { a -> if (a.isBlank()) info!!.app else "$a · ${info!!.app}" }
+                        !access -> "Da acceso a notificaciones para leer Spotify"
+                        else -> "Reproduce algo en Spotify u otra app"
+                    },
+                    color = C.muted, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+            if (info != null) TextButton({ app.music.open() }) { Text("Abrir") }
+        }
+        if (!access) {
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = C.accent)
+            ) { Text("Dar acceso") }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ app.music.previous() }, Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipPrevious, "Anterior", Modifier.size(32.dp)) }
+            FilledIconButton(
+                { app.music.playPause() }, Modifier.size(62.dp),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = C.teal, contentColor = Color.Black)
+            ) { Icon(if (info?.playing == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pausa", Modifier.size(34.dp)) }
+            IconButton({ app.music.next() }, Modifier.size(52.dp)) { Icon(Icons.Rounded.SkipNext, "Siguiente", Modifier.size(32.dp)) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ app.music.volumeDown() }) { Icon(Icons.Rounded.VolumeDown, "Bajar volumen", tint = C.muted) }
+            LinearProgressIndicator(
+                progress = { vol / 100f },
+                modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)),
+                color = C.teal, trackColor = C.surface2
+            )
+            IconButton({ app.music.volumeUp() }) { Icon(Icons.Rounded.VolumeUp, "Subir volumen", tint = C.muted) }
+        }
+    }
 }
