@@ -109,6 +109,9 @@ class NavEngine(
         }
     }
 
+    /** Fuerza que el próximo ciclo vuelva a mandar la maniobra al tablero. */
+    fun resend() { lastPacket = null; lastSentAt = 0L }
+
     fun stop() {
         job?.cancel(); job = null
         gps.release("nav")

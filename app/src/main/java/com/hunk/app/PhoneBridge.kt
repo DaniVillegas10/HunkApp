@@ -131,7 +131,7 @@ class PhoneBridge(
                     } else scope.launch { delay(1500); syncMissed(force = true) }
                 }
                 // Reanudar música en el tablero tras la llamada
-                scope.launch { delay(800); music.push() }
+                restoreScreen()
             }
         }
     }
@@ -171,7 +171,7 @@ class PhoneBridge(
                 ringJob?.cancel(); activeJob?.cancel()
                 voip = false; wasRinging = false; answered = false; callActive.value = false; who = "Unknown"
                 ble.send(Cluster.noCall(), "call")
-                scope.launch { delay(800); music.push() }
+                restoreScreen()
             }
         }
     }
@@ -208,16 +208,41 @@ class PhoneBridge(
         syncMissed(force = true)
     }
 
-    /** Limpia llamada, perdidas y navegación en el tablero. */
+    /** Limpia llamada, perdidas y mensajes en el tablero (no toca la navegación). */
     fun clearCluster() {
         resetMissed()
         ble.send(Cluster.noCall(), "call")
-        ble.send(Cluster.navDone(store.clusterMusic), "nav")
+        ble.send(Cluster.unread(0), "unread"); lastUnreadSent = 0
+        scope.launch { repeat(2) { delay(500); ble.send(Cluster.missed(0), "missed") } }
+        restoreScreen()
+    }
+
+    // ---------- Avisos temporales y regreso de pantalla ----------
+    private var alertUntil = 0L
+    private var restoreJob: Job? = null
+    fun alertActive() = android.os.SystemClock.elapsedRealtime() < alertUntil
+
+    /** Vuelve a mostrar en el tablero la pantalla que había (navegación o música). */
+    fun restoreScreen() {
+        scope.launch {
+            delay(600)
+            HunkApp.instance.nav.resend()
+            music.push(true)
+        }
+    }
+
+    private fun startAlert() {
+        val ms = store.alertSeconds * 1000L
+        alertUntil = android.os.SystemClock.elapsedRealtime() + ms
+        restoreJob?.cancel()
+        restoreJob = scope.launch { delay(ms + 200); restoreScreen() }
     }
 
     // ---------- Mensajes ----------
     fun setUnread(n: Int) {
+        val more = n > unread.value
         unread.value = n
+        if (more && store.forwardMessages && !callActive.value) startAlert()
         pushUnread()
     }
 

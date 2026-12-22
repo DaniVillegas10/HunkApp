@@ -26,7 +26,9 @@ class HunkApp : Application() {
         music = MusicBridge(this, ble, store, scope) { phone.callActive.value }
         phone = PhoneBridge(this, ble, store, music, scope)
         nav = NavEngine(ble, gps, scope)
-        nav.callActive = { phone.callActive.value }
+        nav.callActive = { phone.callActive.value || phone.alertActive() }
+        music.alertActive = { phone.alertActive() }
+        music.navActive = { nav.state.value.active }
         nav.musicCluster = { store.clusterMusic }
         trips = TripRecorder(store, ble, gps, scope)
 

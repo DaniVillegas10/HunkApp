@@ -4,6 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,7 +57,14 @@ fun HomeScreen(onGoMap: () -> Unit, needPermissions: () -> Boolean, askPermissio
     ) {
         item {
             Column(Modifier.padding(horizontal = 4.dp)) {
-                Text("HUNK 250R", color = C.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                val owner = app.store.ownerName
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("HUNK 250R", color = C.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                    if (owner.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("·  $owner", color = C.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
                 Text("Tu moto", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = C.text)
             }
         }
@@ -339,6 +347,7 @@ fun DevicePicker(onDismiss: () -> Unit, onPick: (FoundDevice) -> Unit) {
     )
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun MusicCard() {
     val app = HunkApp.instance
@@ -358,7 +367,8 @@ private fun MusicCard() {
             Column(Modifier.weight(1f)) {
                 Text(
                     info?.title?.ifBlank { "Reproduciendo" } ?: "Nada sonando",
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 Text(
                     when {
@@ -377,6 +387,27 @@ private fun MusicCard() {
                 onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
                 shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = C.accent)
             ) { Text("Dar acceso") }
+        }
+        info?.let { i ->
+            if (i.durationMs > 0) {
+                var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+                LaunchedEffect(i) { while (true) { now = android.os.SystemClock.elapsedRealtime(); kotlinx.coroutines.delay(500) } }
+                val live = if (i.playing) i.positionMs + ((now - i.stamp) * i.speed).toLong() else i.positionMs
+                val pos = live.coerceIn(0L, i.durationMs)
+                var drag by remember { mutableStateOf<Float?>(null) }
+                Spacer(Modifier.height(10.dp))
+                Slider(
+                    value = drag ?: pos.toFloat(), onValueChange = { drag = it },
+                    onValueChangeFinished = { drag?.let { app.music.seekTo(it.toLong()) }; drag = null },
+                    valueRange = 0f..i.durationMs.toFloat(),
+                    colors = SliderDefaults.colors(thumbColor = C.teal, activeTrackColor = C.teal, inactiveTrackColor = C.surface2)
+                )
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    Text(fmtClock(drag?.toLong() ?: pos), color = C.muted, fontSize = 12.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(fmtClock(i.durationMs), color = C.muted, fontSize = 12.sp)
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
@@ -398,4 +429,9 @@ private fun MusicCard() {
             IconButton({ app.music.volumeUp() }) { Icon(Icons.Rounded.VolumeUp, "Subir volumen", tint = C.muted) }
         }
     }
+}
+
+private fun fmtClock(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(s / 60, s % 60)
 }

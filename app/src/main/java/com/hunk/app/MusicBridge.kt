@@ -19,7 +19,11 @@ data class MusicInfo(
     val album: String,
     val playing: Boolean,
     val app: String,
-    val pkg: String
+    val pkg: String,
+    val durationMs: Long = 0,
+    val positionMs: Long = 0,
+    val stamp: Long = 0,
+    val speed: Float = 1f
 )
 
 /**
@@ -54,8 +58,8 @@ class MusicBridge(
     init {
         readVolume()
         scope.launch { ble.conn.collect { if (it == Conn.READY) push() } }
-        // El tablero puede perder el dato: reenviar cada 5 s mientras suena algo.
-        scope.launch { while (true) { kotlinx.coroutines.delay(5000); if (ble.conn.value == Conn.READY) push() } }
+        // Cada segundo: mueve el título largo y reenvía cada 5 s para que el tablero no lo pierda.
+        scope.launch { while (true) { kotlinx.coroutines.delay(1000); tick++; if (ble.conn.value == Conn.READY) push() } }
     }
 
     /** Se puede llamar varias veces; requiere acceso a notificaciones concedido. */
@@ -94,19 +98,61 @@ class MusicBridge(
             ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: ""
         val album = md?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
         val playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-        val next = MusicInfo(title, artist, album, playing, appLabel(c.packageName), c.packageName)
+        val ps = c.playbackState
+        val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val next = MusicInfo(
+            title, artist, album, playing, appLabel(c.packageName), c.packageName,
+            dur.coerceAtLeast(0), ps?.position?.coerceAtLeast(0) ?: 0L,
+            ps?.lastPositionUpdateTime ?: 0L, ps?.playbackSpeed ?: 1f
+        )
         if (next != info.value) { info.value = next; push() }
         readVolume()
     }
 
-    /** Envía al tablero lo que suena (si hay moto conectada, no hay llamada y está activado). */
-    fun push() {
-        if (!store.forwardMusic || callActive()) return
-        val i = info.value ?: return
-        if (i.title.isBlank()) return
-        ble.send(Cluster.music(i.title, i.artist.ifBlank { i.album }, i.playing, volChar()), "music")
+    private var tick = 0
+    private var lastPkt: ByteArray? = null
+    private var sentAt = 0L
+    /** Hay un aviso (mensaje) en pantalla: no pisarlo. */
+    var alertActive: () -> Boolean = { false }
+    /** Hay una ruta en curso: la navegación tiene prioridad en el tablero. */
+    var navActive: () -> Boolean = { false }
+
+    /** Ventana de 20 caracteres que va y viene sobre un texto largo (efecto marquesina). */
+    private fun window(s: String, t: Int): String {
+        val a = Cluster.ascii(s, 150)
+        if (a.length <= 20) return a
+        val steps = (a.length - 20 + 1) / 2          // avanza de 2 en 2 caracteres por segundo
+        val hold = 3                                   // pausa al inicio y al final
+        val cycle = 2 * (hold + steps)
+        val ph = t % cycle
+        val off = when {
+            ph < hold -> 0
+            ph < hold + steps -> ph - hold + 1
+            ph < 2 * hold + steps -> steps
+            else -> steps - (ph - 2 * hold - steps + 1)
+        }
+        val start = (off * 2).coerceIn(0, a.length - 20)
+        return a.substring(start, start + 20)
     }
 
+    /** Envía al tablero lo que suena (o tu nombre si no suena nada y lo activaste). */
+    fun push(force: Boolean = false) {
+        if (callActive() || alertActive() || navActive()) return
+        val i = info.value
+        val pkt = when {
+            store.forwardMusic && i != null && i.title.isNotBlank() ->
+                Cluster.music(window(i.title, tick), window(i.artist.ifBlank { i.album }, tick), i.playing, volChar())
+            store.nameOnCluster && store.ownerName.isNotBlank() ->
+                Cluster.music(store.ownerName, "HUNK 250R", false, volChar(), session = false)
+            else -> return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (force || lastPkt?.contentEquals(pkt) != true || now - sentAt >= 5000) {
+            if (ble.send(pkt, "music")) { lastPkt = pkt; sentAt = now }
+        }
+    }
+
+    fun seekTo(ms: Long) { controller?.transportControls?.seekTo(ms) }
     fun volChar(): Char = Cluster.volChar(volume.value)
 
     fun readVolume() {

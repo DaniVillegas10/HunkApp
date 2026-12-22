@@ -68,6 +68,20 @@ class Store(ctx: Context) {
         get() = p.getBoolean("fwdMusic", true)
         set(v) { p.edit().putBoolean("fwdMusic", v).apply() }
 
+    // ---- Personalización y avisos ----
+    var ownerName: String
+        get() = p.getString("owner", "") ?: ""
+        set(v) { p.edit().putString("owner", v.take(18)).apply() }
+
+    var nameOnCluster: Boolean
+        get() = p.getBoolean("nameOnCluster", false)
+        set(v) { p.edit().putBoolean("nameOnCluster", v).apply() }
+
+    /** Segundos que se muestra un aviso (mensaje) en el tablero antes de volver a la pantalla anterior. */
+    var alertSeconds: Int
+        get() = p.getInt("alertSec", 8)
+        set(v) { p.edit().putInt("alertSec", v).apply() }
+
     // ---- Kilometraje y servicio ----
     var odometerM: Double
         get() = Double.fromBits(p.getLong("odo", 0.0.toBits()))

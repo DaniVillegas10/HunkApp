@@ -140,6 +140,33 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
             }
         }
 
+        item { SectionLabel("Personalización") }
+        item {
+            var owner by remember { mutableStateOf(app.store.ownerName) }
+            var onCluster by remember { mutableStateOf(app.store.nameOnCluster) }
+            var alertSec by remember { mutableIntStateOf(app.store.alertSeconds) }
+            Panel {
+                OutlinedTextField(
+                    owner, { owner = it.take(18); app.store.ownerName = owner },
+                    label = { Text("Tu nombre o apodo (máx. 18)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)
+                )
+                Text("Se muestra pequeño arriba, junto a HUNK 250R.", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                Spacer(Modifier.height(6.dp))
+                SettingRow("Mostrar mi nombre en el tablero", "Solo cuando no suena música ni hay ruta (experimental)", onCluster) {
+                    onCluster = it; app.store.nameOnCluster = it; if (it) app.music.push(true)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Aviso de mensaje en el tablero", color = C.muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(5, 8, 12, 20).forEach { s ->
+                        FilterChip(alertSec == s, { alertSec = s; app.store.alertSeconds = s }, label = { Text("$s s") })
+                    }
+                }
+                Text("Pasado ese tiempo el tablero vuelve a la ruta o a la música.", color = C.muted, fontSize = 12.sp)
+            }
+        }
+
         item { SectionLabel("Tipo de tablero") }
         item {
             var music by remember { mutableStateOf(app.store.clusterMusic) }
