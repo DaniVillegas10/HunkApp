@@ -96,3 +96,10 @@ Algunos tableros (como el de la Hunk 250R según las pruebas) usan una variante:
   `-` anterior, `A` subir volumen, `F` bajar volumen, `2` silencio.
 
 La app permite elegir el tipo en Ajustes, Tipo de tablero.
+
+## Avisos de mensaje (decisión de la app, no del protocolo)
+
+El protocolo solo define un conteo de mensajes sin leer (`\n60N`). Para mostrar quién escribe y el texto
+la app tiene tres modos (Ajustes): conteo solo, pantalla de música (título/artista) o pantalla de llamada
+(sale sobre cualquier pantalla, pero muestra el dibujo de llamada del tablero). Pasado el tiempo elegido
+se manda `noCall` y se reenvía la ruta o la música para restaurar la pantalla anterior.

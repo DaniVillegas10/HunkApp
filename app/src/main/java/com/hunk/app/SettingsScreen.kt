@@ -296,6 +296,7 @@ private fun Diagnostics() {
             AssistChip({ app.music.push() }, { Text("Reenviar lo que suena") })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistChip({ app.phone.messageAlert("Prueba", "Este es un mensaje de prueba largo para ver como se desplaza") }, { Text("Aviso de mensaje") })
             AssistChip({ app.phone.clearCluster() }, { Text("Limpiar todo") })
         }
         Spacer(Modifier.height(8.dp))
