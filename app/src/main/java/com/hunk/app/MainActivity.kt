@@ -66,18 +66,23 @@ fun App(ble: BleController) {
 fun ScanScreen(ble: BleController) {
     val devices by ble.devices.collectAsState()
     val scanning by ble.scanning.collectAsState()
-    var onlyNamed by remember { mutableStateOf(true) }
+    var onlyNamed by remember { mutableStateOf(false) }
+    var bondedList by remember { mutableStateOf(ble.bonded()) }
 
     Row {
         Button({ if (scanning) ble.stopScan() else ble.startScan() }) { Text(if (scanning) "Detener" else "Escanear") }
         Spacer(Modifier.width(12.dp))
         FilterChip(onlyNamed, { onlyNamed = !onlyNamed }, label = { Text("Solo con nombre") })
     }
-    Text("Ya vinculados (toca para conectar sin escanear):", fontSize = 12.sp)
-    ble.bonded().forEach { d ->
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text("Vinculados en el teléfono: ${bondedList.size}", fontSize = 12.sp)
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton({ bondedList = ble.bonded() }) { Text("Actualizar") }
+    }
+    bondedList.forEach { d ->
         ListItem(
             headlineContent = { Text(d.name ?: "(sin nombre)") },
-            supportingContent = { Text(d.address) },
+            supportingContent = { Text("${d.address}   tipo: ${d.tipo}") },
             modifier = Modifier.clickable { ble.connect(d.address) }
         )
     }

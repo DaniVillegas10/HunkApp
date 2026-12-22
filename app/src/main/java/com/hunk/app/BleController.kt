@@ -18,7 +18,7 @@ fun String.hexToBytes(): ByteArray? {
     return ByteArray(clean.length / 2) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 }
 
-data class FoundDevice(val address: String, val name: String?, val rssi: Int)
+data class FoundDevice(val address: String, val name: String?, val rssi: Int, val tipo: String = "")
 
 data class CharInfo(val service: UUID, val char: BluetoothGattCharacteristic) {
     val props: String
@@ -66,8 +66,17 @@ class BleController(context: Context) {
     fun clearLog() { log.value = emptyList() }
 
     /** Dispositivos ya vinculados en los ajustes del teléfono (no necesitan escaneo). */
-    fun bonded(): List<FoundDevice> =
-        adapter?.bondedDevices?.map { FoundDevice(it.address, it.name, 0) } ?: emptyList()
+    fun bonded(): List<FoundDevice> = try {
+        adapter?.bondedDevices?.map {
+            val tipo = when (it.type) {
+                BluetoothDevice.DEVICE_TYPE_CLASSIC -> "clásico"
+                BluetoothDevice.DEVICE_TYPE_LE -> "BLE"
+                BluetoothDevice.DEVICE_TYPE_DUAL -> "dual"
+                else -> "desconocido"
+            }
+            FoundDevice(it.address, it.name, 0, tipo)
+        } ?: emptyList()
+    } catch (e: SecurityException) { emptyList() }
 
     // ---------- Escaneo ----------
     private val scanCb = object : ScanCallback() {
