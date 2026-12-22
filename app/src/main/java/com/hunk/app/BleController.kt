@@ -166,7 +166,7 @@ class BleController(context: Context) {
 
     private val pending = ArrayDeque<CharInfo>()
 
-    private fun nextSubscription() { pending.removeFirstOrNull()?.let { subscribe(it) } }
+    private fun nextSubscription() { pending.pollFirst()?.let { c -> subscribe(c) } }
 
     /** Se suscribe en cola a todas las características NOTIFY/INDICATE. */
     fun subscribeAll() {
