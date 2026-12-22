@@ -74,8 +74,12 @@ class Store(ctx: Context) {
         set(v) { p.edit().putString("owner", v.take(18)).apply() }
 
     var nameOnCluster: Boolean
-        get() = p.getBoolean("nameOnCluster", false)
+        get() = p.getBoolean("nameOnCluster", true)
         set(v) { p.edit().putBoolean("nameOnCluster", v).apply() }
+
+    var messageOnCluster: Boolean
+        get() = p.getBoolean("msgOnCluster", true)
+        set(v) { p.edit().putBoolean("msgOnCluster", v).apply() }
 
     /** Segundos que se muestra un aviso (mensaje) en el tablero antes de volver a la pantalla anterior. */
     var alertSeconds: Int

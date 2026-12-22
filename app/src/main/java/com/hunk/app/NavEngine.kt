@@ -44,6 +44,8 @@ class NavEngine(
 
     /** Se consulta para pausar la navegación en el tablero durante una llamada. */
     var callActive: () -> Boolean = { false }
+    /** Nombre personalizado (se usa en el campo de calle del tablero si la maniobra no tiene calle). */
+    var owner: () -> String = { "" }
 
     /** Tipo de tablero (cambia el formato del paquete de navegación). */
     var musicCluster: () -> Boolean = { true }
@@ -167,7 +169,7 @@ class NavEngine(
 
         // --- enviar al tablero (no durante una llamada) ---
         if (callActive() || st.rerouting || next == null) return
-        val pkt = Cluster.nav(next.m, toNext, hour(etaMs), minute(etaMs), next.exit, lost, musicCluster(), next.street)
+        val pkt = Cluster.nav(next.m, toNext, hour(etaMs), minute(etaMs), next.exit, lost, musicCluster(), next.street.ifBlank { owner() })
         val changed = lastPacket == null || !lastPacket.contentEquals(pkt)
         if (changed && now - lastSentAt >= 1000 || now - lastSentAt >= 5000) {
             if (ble.send(pkt, "nav")) { lastPacket = pkt; lastSentAt = now }

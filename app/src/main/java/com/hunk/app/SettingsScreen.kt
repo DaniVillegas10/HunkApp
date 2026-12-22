@@ -151,13 +151,17 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
                     label = { Text("Tu nombre o apodo (máx. 18)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)
                 )
-                Text("Se muestra pequeño arriba, junto a HUNK 250R.", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                Text("También aparece pequeño arriba en la app, junto a HUNK 250R.", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(6.dp))
-                SettingRow("Mostrar mi nombre en el tablero", "Solo cuando no suena música ni hay ruta (experimental)", onCluster) {
+                SettingRow("Mostrar mi nombre en el tablero", "Pequeño, cuando no suena música ni hay ruta", onCluster) {
                     onCluster = it; app.store.nameOnCluster = it; if (it) app.music.push(true)
                 }
+                var msgOn by remember { mutableStateOf(app.store.messageOnCluster) }
+                SettingRow("Mostrar mensajes en el tablero", "Quién escribe y el texto, en la pantalla de música (se desplaza)", msgOn) {
+                    msgOn = it; app.store.messageOnCluster = it
+                }
                 Spacer(Modifier.height(6.dp))
-                Text("Aviso de mensaje en el tablero", color = C.muted, fontSize = 12.sp)
+                Text("Duración del aviso en el tablero", color = C.muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(5, 8, 12, 20).forEach { s ->
                         FilterChip(alertSec == s, { alertSec = s; app.store.alertSeconds = s }, label = { Text("$s s") })

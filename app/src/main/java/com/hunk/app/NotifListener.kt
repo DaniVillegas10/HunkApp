@@ -19,6 +19,10 @@ class NotifListener : NotificationListenerService() {
         private val ANSWER = Regex("answer|accept|contest|acept|respond|atender", RegexOption.IGNORE_CASE)
         private val DECLINE = Regex("decline|reject|hang|end|rechaz|colg|termin|cancel", RegexOption.IGNORE_CASE)
 
+        private val MSG_APPS = setOf("com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thoughtcrime.securesms", "com.facebook.orca")
+        private fun isMsg(n: Notification, pkg: String) =
+            n.category == Notification.CATEGORY_MESSAGE || (n.category == null && pkg in MSG_APPS)
+
         @Volatile private var callNotif: StatusBarNotification? = null
 
         /** Pulsa "Contestar" o "Colgar" en la notificación de la llamada (botones del manubrio). */
@@ -36,7 +40,20 @@ class NotifListener : NotificationListenerService() {
         try { activeNotifications.forEach { checkCall(it) } } catch (e: Exception) { }
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) { checkCall(sbn); recount() }
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        checkCall(sbn); checkMessage(sbn); recount()
+    }
+
+    private fun checkMessage(sbn: StatusBarNotification) {
+        val n = sbn.notification
+        if (sbn.packageName == packageName || sbn.isOngoing) return
+        if (!isMsg(n, sbn.packageName)) return
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val ex = n.extras
+        val from = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        HunkApp.instance.phone.messageAlert(from, text)
+    }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName in VOIP && sbn.key == callNotif?.key) {
@@ -66,7 +83,7 @@ class NotifListener : NotificationListenerService() {
         val n = try {
             activeNotifications.count {
                 val n = it.notification
-                n.category == Notification.CATEGORY_MESSAGE &&
+                isMsg(n, it.packageName) &&
                         n.flags and Notification.FLAG_GROUP_SUMMARY == 0 &&
                         !it.isOngoing
             }

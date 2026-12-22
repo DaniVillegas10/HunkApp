@@ -30,10 +30,15 @@ class HunkApp : Application() {
         music.alertActive = { phone.alertActive() }
         music.navActive = { nav.state.value.active }
         nav.musicCluster = { store.clusterMusic }
+        nav.owner = { if (store.nameOnCluster) store.ownerName else "" }
         trips = TripRecorder(store, ble, gps, scope)
 
-        // Si ya tiene acceso a notificaciones, empezar a leer la música.
-        if (Perms.notifAccess(this)) music.start()
+        // Si ya tiene acceso a notificaciones, empezar a leer la música y volver a enlazar el servicio
+        // (tras reinstalar la app Android a veces lo deja desconectado).
+        if (Perms.notifAccess(this)) {
+            music.start()
+            try { android.service.notification.NotificationListenerService.requestRebind(android.content.ComponentName(this, NotifListener::class.java)) } catch (e: Exception) { }
+        }
 
         Configuration.getInstance().apply {
             userAgentValue = "HunkApp/1.0"

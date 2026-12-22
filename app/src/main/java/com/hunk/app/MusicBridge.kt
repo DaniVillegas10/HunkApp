@@ -58,8 +58,8 @@ class MusicBridge(
     init {
         readVolume()
         scope.launch { ble.conn.collect { if (it == Conn.READY) push() } }
-        // Cada segundo: mueve el título largo y reenvía cada 5 s para que el tablero no lo pierda.
-        scope.launch { while (true) { kotlinx.coroutines.delay(1000); tick++; if (ble.conn.value == Conn.READY) push() } }
+        // Cada 0,5 s: mueve el título largo y actualiza la barra de progreso y reenvía cada 5 s para que el tablero no lo pierda.
+        scope.launch { while (true) { kotlinx.coroutines.delay(500); tick++; if (ble.conn.value == Conn.READY) push() } }
     }
 
     /** Se puede llamar varias veces; requiere acceso a notificaciones concedido. */
@@ -117,12 +117,25 @@ class MusicBridge(
     /** Hay una ruta en curso: la navegación tiene prioridad en el tablero. */
     var navActive: () -> Boolean = { false }
 
+    // Aviso de mensaje mostrado con la pantalla de música (título = quién, artista = texto)
+    private var alertTitle = ""
+    private var alertText = ""
+    private var alertEnd = 0L
+    private var alertTick0 = 0
+
+    /** Muestra un mensaje en el tablero durante [seconds] segundos (luego se restaura la pantalla anterior). */
+    fun showAlert(title: String, text: String, seconds: Int) {
+        alertTitle = title; alertText = text; alertTick0 = tick
+        alertEnd = android.os.SystemClock.elapsedRealtime() + seconds * 1000L
+        push(true)
+    }
+
     /** Ventana de 20 caracteres que va y viene sobre un texto largo (efecto marquesina). */
     private fun window(s: String, t: Int): String {
         val a = Cluster.ascii(s, 150)
         if (a.length <= 20) return a
-        val steps = (a.length - 20 + 1) / 2          // avanza de 2 en 2 caracteres por segundo
-        val hold = 3                                   // pausa al inicio y al final
+        val steps = (a.length - 20 + 1) / 2          // 2 caracteres por paso, 2 pasos por segundo
+        val hold = 3                                   // pausa corta al inicio y al final
         val cycle = 2 * (hold + steps)
         val ph = t % cycle
         val off = when {
@@ -135,18 +148,31 @@ class MusicBridge(
         return a.substring(start, start + 20)
     }
 
+    private fun percent(i: MusicInfo): Int {
+        if (i.durationMs <= 0) return 0
+        val live = if (i.playing) i.positionMs + ((android.os.SystemClock.elapsedRealtime() - i.stamp) * i.speed).toLong() else i.positionMs
+        return (live.coerceIn(0L, i.durationMs) * 100 / i.durationMs).toInt()
+    }
+
     /** Envía al tablero lo que suena (o tu nombre si no suena nada y lo activaste). */
     fun push(force: Boolean = false) {
-        if (callActive() || alertActive() || navActive()) return
-        val i = info.value
-        val pkt = when {
-            store.forwardMusic && i != null && i.title.isNotBlank() ->
-                Cluster.music(window(i.title, tick), window(i.artist.ifBlank { i.album }, tick), i.playing, volChar())
-            store.nameOnCluster && store.ownerName.isNotBlank() ->
-                Cluster.music(store.ownerName, "HUNK 250R", false, volChar(), session = false)
-            else -> return
-        }
+        if (callActive()) return
         val now = android.os.SystemClock.elapsedRealtime()
+        val pkt: ByteArray
+        if (now < alertEnd) {
+            val t = tick - alertTick0
+            pkt = Cluster.music(window(alertTitle, t), window(alertText, t), true, volChar(), percent = 0)
+        } else {
+            if (alertActive() || navActive()) return
+            val i = info.value
+            pkt = when {
+                store.forwardMusic && i != null && i.title.isNotBlank() ->
+                    Cluster.music(window(i.title, tick), window(i.artist.ifBlank { i.album }, tick), i.playing, volChar(), percent = percent(i))
+                store.nameOnCluster && store.ownerName.isNotBlank() ->
+                    Cluster.music(store.ownerName, "HUNK 250R", false, volChar(), session = false)
+                else -> return
+            }
+        }
         if (force || lastPkt?.contentEquals(pkt) != true || now - sentAt >= 5000) {
             if (ble.send(pkt, "music")) { lastPkt = pkt; sentAt = now }
         }
@@ -172,11 +198,34 @@ class MusicBridge(
         else key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
     }
 
-    fun next() { controller?.transportControls?.skipToNext() ?: key(KeyEvent.KEYCODE_MEDIA_NEXT) }
-    fun previous() { controller?.transportControls?.skipToPrevious() ?: key(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+    /** Manda la tecla multimedia directo a la app que suena (Spotify la trata mejor que skipToNext). */
+    private fun mediaKey(code: Int): Boolean {
+        val c = controller ?: return false
+        return try {
+            c.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            c.dispatchMediaButtonEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            true
+        } catch (e: Exception) { false }
+    }
 
-    fun volumeUp() { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0); afterVolume() }
-    fun volumeDown() { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0); afterVolume() }
+    private var lastSkip = 0L
+    private fun skipGuard(): Boolean {
+        val n = android.os.SystemClock.elapsedRealtime()
+        if (n - lastSkip < 900) return false   // ignora pulsaciones repetidas del manubrio
+        lastSkip = n; return true
+    }
+
+    fun next() {
+        if (!skipGuard()) return
+        if (!mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)) controller?.transportControls?.skipToNext() ?: key(KeyEvent.KEYCODE_MEDIA_NEXT)
+    }
+    fun previous() {
+        if (!skipGuard()) return
+        if (!mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)) controller?.transportControls?.skipToPrevious() ?: key(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+    }
+
+    fun volumeUp() { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI); afterVolume() }
+    fun volumeDown() { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI); afterVolume() }
     fun toggleMute() { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0); afterVolume() }
 
     fun setVolumePct(pct: Int) {

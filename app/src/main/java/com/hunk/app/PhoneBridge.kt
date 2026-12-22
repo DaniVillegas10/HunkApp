@@ -65,7 +65,12 @@ class PhoneBridge(
         scope.launch {
             ble.conn.collect { c ->
                 lastUnreadSent = -1; lastMissedSent = -1
-                if (c == Conn.READY) { pushUnread(); syncMissed(force = true) }
+                if (c == Conn.READY) {
+                    pushUnread(); syncMissed(force = true)
+                    // El tablero a veces ignora lo primero que llega tras conectar: repetir.
+                    launch { delay(1500); lastUnreadSent = -1; lastMissedSent = -1; pushUnread(); syncMissed(force = true)
+                        delay(3500); syncMissed(force = true) }
+                }
             }
         }
         // Llamadas perdidas = las del registro del teléfono (se actualiza solo al revisarlas).
@@ -229,6 +234,20 @@ class PhoneBridge(
             HunkApp.instance.nav.resend()
             music.push(true)
         }
+    }
+
+    private var lastAlertSig = ""
+    private var lastAlertAt = 0L
+
+    /** Llegó un mensaje (WhatsApp, SMS…): lo muestra en el tablero unos segundos y luego regresa la pantalla. */
+    fun messageAlert(from: String, text: String) {
+        if (!store.forwardMessages || callActive.value) return
+        val sig = "$from|$text"
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (sig == lastAlertSig && now - lastAlertAt < 3000) return
+        lastAlertSig = sig; lastAlertAt = now
+        startAlert()
+        if (store.messageOnCluster) music.showAlert(from.ifBlank { "Mensaje" }, text, store.alertSeconds)
     }
 
     private fun startAlert() {
