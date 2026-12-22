@@ -74,23 +74,35 @@ fun ScanScreen(ble: BleController) {
         Spacer(Modifier.width(12.dp))
         FilterChip(onlyNamed, { onlyNamed = !onlyNamed }, label = { Text("Solo con nombre") })
     }
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("Vinculados en el teléfono: ${bondedList.size}", fontSize = 12.sp)
-        Spacer(Modifier.width(8.dp))
-        OutlinedButton({ bondedList = ble.bonded() }) { Text("Actualizar") }
-    }
-    bondedList.forEach { d ->
-        ListItem(
-            headlineContent = { Text(d.name ?: "(sin nombre)") },
-            supportingContent = { Text("${d.address}   tipo: ${d.tipo}") },
-            modifier = Modifier.clickable { ble.connect(d.address) }
-        )
-    }
-    HorizontalDivider()
-    Text("Enciende la moto (y desvincúlala de la app oficial si hace falta) y busca su nombre.",
-        fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
-    LazyColumn {
-        items(devices.values.filter { !onlyNamed || it.name != null }.sortedByDescending { it.rssi }) { d ->
+    var filtro by remember { mutableStateOf("") }
+    OutlinedTextField(filtro, { filtro = it }, label = { Text("Filtrar por nombre o dirección") },
+        singleLine = true, modifier = Modifier.fillMaxWidth())
+    fun coincide(d: FoundDevice) = filtro.isBlank() ||
+        (d.name ?: "").contains(filtro, ignoreCase = true) || d.address.contains(filtro, ignoreCase = true)
+    val bondedShown = bondedList.filter(::coincide).sortedBy { it.name ?: "~" }
+
+    // Todo en UNA sola lista con scroll (vinculados + escaneo)
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Vinculados: ${bondedList.size} (mostrando ${bondedShown.size})", fontSize = 12.sp)
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton({ bondedList = ble.bonded() }) { Text("Actualizar") }
+            }
+        }
+        items(bondedShown) { d ->
+            ListItem(
+                headlineContent = { Text(d.name ?: "(sin nombre)") },
+                supportingContent = { Text("${d.address}   tipo: ${d.tipo}") },
+                modifier = Modifier.clickable { ble.connect(d.address) }
+            )
+            HorizontalDivider()
+        }
+        item {
+            Text("Encontrados por escaneo (enciende la moto):",
+                fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
+        }
+        items(devices.values.filter { (!onlyNamed || it.name != null) && coincide(it) }.sortedByDescending { it.rssi }) { d ->
             ListItem(
                 headlineContent = { Text(d.name ?: "(sin nombre)") },
                 supportingContent = { Text("${d.address}   ${d.rssi} dBm") },
