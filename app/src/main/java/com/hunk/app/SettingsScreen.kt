@@ -1,0 +1,216 @@
+package com.hunk.app
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+
+object Perms {
+    fun runtime(): List<String> = buildList {
+        if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_SCAN); add(Manifest.permission.BLUETOOTH_CONNECT) }
+        add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        add(Manifest.permission.READ_PHONE_STATE); add(Manifest.permission.READ_CALL_LOG)
+        add(Manifest.permission.READ_CONTACTS); add(Manifest.permission.ANSWER_PHONE_CALLS)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    fun has(c: Context, p: String) = ContextCompat.checkSelfPermission(c, p) == PackageManager.PERMISSION_GRANTED
+
+    fun btOk(c: Context) =
+        if (Build.VERSION.SDK_INT >= 31) has(c, Manifest.permission.BLUETOOTH_CONNECT) && has(c, Manifest.permission.BLUETOOTH_SCAN)
+        else true
+
+    fun notifAccess(c: Context) = NotificationManagerCompat.getEnabledListenerPackages(c).contains(c.packageName)
+}
+
+@Composable
+fun rememberResumeTick(): Int {
+    var tick by remember { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        lifecycle.addObserver(o)
+        onDispose { lifecycle.removeObserver(o) }
+    }
+    return tick
+}
+
+@Composable
+fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
+    val app = HunkApp.instance
+    val ctx = LocalContext.current
+    val resume = rememberResumeTick()
+    var autoConnect by remember { mutableStateOf(app.store.autoConnect) }
+    var autoTrips by remember { mutableStateOf(app.store.autoTrips) }
+    var showDiag by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                Text("CONFIGURACIÓN", color = C.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                Text("Ajustes", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = C.text)
+            }
+        }
+
+        item { SectionLabel("Permisos") }
+        item {
+            val rows = remember(permTick, resume) {
+                listOf(
+                    Triple("Bluetooth", "Conectar con la moto", Perms.btOk(ctx)),
+                    Triple("Ubicación", "Mapa, viajes y estacionamiento", Perms.has(ctx, Manifest.permission.ACCESS_FINE_LOCATION)),
+                    Triple("Teléfono", "Llamadas hacia el tablero", Perms.has(ctx, Manifest.permission.READ_PHONE_STATE)),
+                    Triple("Registro de llamadas", "Mostrar el número que llama", Perms.has(ctx, Manifest.permission.READ_CALL_LOG)),
+                    Triple("Contactos", "Mostrar el nombre de quien llama", Perms.has(ctx, Manifest.permission.READ_CONTACTS)),
+                    Triple("Contestar llamadas", "Botones del manubrio", Perms.has(ctx, Manifest.permission.ANSWER_PHONE_CALLS)),
+                    Triple("Acceso a notificaciones", "Contar mensajes sin leer", Perms.notifAccess(ctx))
+                )
+            }
+            Panel {
+                rows.forEachIndexed { i, (t, d, ok) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(if (ok) Icons.Rounded.Check else Icons.Rounded.Close, if (ok) C.green else C.amber, 32)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t, fontWeight = FontWeight.Medium)
+                            Text(d, color = C.muted, fontSize = 12.sp)
+                        }
+                    }
+                    if (i < rows.lastIndex) HorizontalDivider(color = C.line)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = askPermissions, shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = C.accent)
+                    ) { Text("Conceder permisos") }
+                    OutlinedButton(
+                        onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Text("Notificaciones") }
+                }
+                Spacer(Modifier.height(8.dp))
+                TextButton({ ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) {
+                    Text("Quitar límite de batería (recomendado)")
+                }
+            }
+        }
+
+        item { SectionLabel("Comportamiento") }
+        item {
+            Panel {
+                SettingRow("Conectar al abrir la app", "Se conecta sola a la moto elegida", autoConnect) {
+                    autoConnect = it; app.store.autoConnect = it
+                }
+                HorizontalDivider(color = C.line)
+                SettingRow("Grabar viajes automáticamente", "Y guardar dónde dejaste la moto", autoTrips) {
+                    autoTrips = it; app.store.autoTrips = it
+                }
+            }
+        }
+
+        item { SectionLabel("Avanzado") }
+        item {
+            Panel(onClick = { showDiag = !showDiag }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Rounded.Terminal, C.muted, 36)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Diagnóstico", fontWeight = FontWeight.Medium)
+                        Text("Registro Bluetooth y mensajes de prueba", color = C.muted, fontSize = 12.sp)
+                    }
+                    Icon(if (showDiag) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = C.muted)
+                }
+            }
+        }
+        if (showDiag) item { Diagnostics() }
+
+        item {
+            Text(
+                "Datos de mapas © OpenStreetMap · Rutas por OSRM · Búsqueda por Nominatim. " +
+                        "Proyecto personal no afiliado a Hero MotoCorp.",
+                color = C.muted, fontSize = 11.sp, modifier = Modifier.padding(8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium)
+            Text(sub, color = C.muted, fontSize = 12.sp)
+        }
+        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = C.accent, checkedThumbColor = androidx.compose.ui.graphics.Color.White))
+    }
+}
+
+@Composable
+private fun Diagnostics() {
+    val app = HunkApp.instance
+    val ctx = LocalContext.current
+    val log by app.ble.log.collectAsState()
+    var msg by remember { mutableStateOf("2Prueba") }
+
+    Panel(color = C.surface2) {
+        Text("Enviar mensaje (se envuelve en \\n … \\n)", color = C.muted, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(msg, { msg = it }, singleLine = true, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp))
+            Spacer(Modifier.width(8.dp))
+            Button({ app.ble.sendText(msg) }, shape = RoundedCornerShape(12.dp)) { Text("Enviar") }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistChip({ app.ble.send(Cluster.incoming("Prueba")) }, { Text("Llamada") })
+            AssistChip({ app.ble.send(Cluster.missed(3)) }, { Text("Perdidas") })
+            AssistChip({ app.ble.send(Cluster.unread(3)) }, { Text("SMS") })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AssistChip({ app.ble.send(Cluster.nav(Maneuver.TURN_LEFT, 250.0, 14, 35, 1)) }, { Text("Giro izq.") })
+            AssistChip({ app.ble.send(Cluster.nav(Maneuver.ROUNDABOUT_RIGHT, 1500.0, 14, 35, 2)) }, { Text("Glorieta") })
+            AssistChip({ app.ble.send(Cluster.noCall()); app.ble.send(Cluster.navDone()) }, { Text("Limpiar") })
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({
+                val i = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, log.joinToString("\n")) }
+                ctx.startActivity(Intent.createChooser(i, "Exportar registro"))
+            }, shape = RoundedCornerShape(12.dp)) { Text("Exportar") }
+            OutlinedButton({ app.ble.clearLog() }, shape = RoundedCornerShape(12.dp)) { Text("Limpiar log") }
+        }
+        Spacer(Modifier.height(8.dp))
+        SelectionContainer {
+            Column(Modifier.heightIn(max = 260.dp)) {
+                log.takeLast(60).asReversed().forEach {
+                    Text(it, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = C.muted)
+                }
+            }
+        }
+    }
+}

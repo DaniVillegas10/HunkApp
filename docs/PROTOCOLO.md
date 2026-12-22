@@ -1,57 +1,85 @@
 # Protocolo BLE del tablero Hunk 250R (según la app Hero Global `com.hero.gbcustomer`)
 
-Obtenido leyendo la app oficial (interoperabilidad, uso personal). Estado: **handshake verificado en la moto**;
-el formato de mensajes viene del código de la app y está **sin probar** en la moto salvo donde se indique.
+Obtenido leyendo la app oficial (interoperabilidad, uso personal).
+**Verificado en la moto:** handshake, llamada entrante (`\n2…`), perdidas (`\n5NN`) y SMS (`\n60N`).
+El resto viene del código de la app y está implementado en [Cluster.kt](../app/src/main/java/com/hunk/app/Cluster.kt)
+pero sin probar en la moto (marcado abajo).
 
 ## 1. Servicio y características
 Servicio `E837D9A2-9C49-4493-9547-8E6918A59CA8`
 
 | Nombre en la app | UUID | Propiedad | Uso |
 |---|---|---|---|
-| TX | `B792A4BB-DB87-436A-9066-DB63C5FB3F00` | NOTIFY | Moto -> teléfono (datos) |
+| TX | `B792A4BB-DB87-436A-9066-DB63C5FB3F00` | NOTIFY | Moto -> teléfono |
 | RX | `64AECB40-849A-44F1-934F-ADDC4B316423` | WRITE_NR | Teléfono -> moto (mensajes) |
 | TX_CREDITS | `36E8614B-2DED-45C1-9AD3-C9F59A01F21E` | INDICATE | Créditos que anuncia la moto |
 | RX_CREDITS | `F535DD6E-7975-4ABD-9719-491E38A81179` | WRITE | Créditos que da el teléfono |
 
-## 2. Handshake (VERIFICADO: la moto muestra el logo de conexión)
+## 2. Handshake (VERIFICADO)
 1. Conectar GATT y descubrir servicios (la moto debe estar vinculada/bond en Android).
 2. `requestMtu(65)`.
 3. Al cambiar MTU: activar **INDICATE** (CCCD) en TX_CREDITS.
 4. Al confirmarse: activar **NOTIFY** en TX.
-5. Al confirmarse: escribir **1 byte `0x0A`** en RX_CREDITS (con respuesta). Con eso la app da la conexión por establecida.
-   La moto responde por TX_CREDITS con `0A`.
+5. Al confirmarse: escribir **1 byte `0x0A`** en RX_CREDITS (con respuesta). Conexión establecida.
+   La moto responde por TX_CREDITS con `0A`; después de cada mensaje que recibe devuelve `01`.
 
 ## 3. Envío de mensajes (teléfono -> moto)
-- Se escribe en RX con **WRITE_NR (sin respuesta)**, **un mensaje a la vez** (cola; el siguiente al terminar el write anterior).
-- Sin fragmentar, sin checksum. Es **texto**: `"\n" + <tipo><campos> + "\n"`.
-- Codificación: UTF-8 en general; la navegación usa CP-1252 (idéntico en ASCII).
-- Campos de texto se rellenan con `~` a largo fijo.
+- Se escribe en RX con **WRITE_NR (sin respuesta)**, **un mensaje a la vez**: el siguiente se envía al
+  recibir el callback `onCharacteristicWrite` del anterior.
+- Sin fragmentar y sin checksum. Es **texto**: `"\n" + <tipo><campos> + "\n"`. UTF-8 (la navegación usa CP-1252; idéntico en ASCII).
+- Relleno de campos de nombre/número: se agrega `~` hasta **18** caracteres (el original agrega `17-len+1`).
 
-### Tipos de mensaje (primer carácter tras el `\n`)
-| Tipo | Significado | Formato (según el código) |
-|---|---|---|
-| `2` | Llamada entrante | `\n2` + número/nombre (ASCII, máx 17) + `\n`. La app lo reenvía **cada 1 s** mientras suena |
-| `7` | Llamada activa / saliente / sin llamada | `\n7` + nombre(17, rellenado `~`) + estado(1) + número(17) + `0` + hora(5) + volumen(1) + `\n`. Estado: `2` = activa, otro valor en saliente; "sin llamada": `\n7` + 17`~` + `0` + 17`~` + `0` + 5`~` + `d\n` |
-| `5` | Llamadas perdidas | `\n5` + conteo en 2 dígitos + `\n` (ej. `\n503\n`) |
-| `60` | SMS sin leer | `\n60` + conteo + `\n` |
-| `3` | Batería / red / ícono | `\n3` + ícono(1) + red + texto(15) + `\n` |
-| `9` | Música | `\n9` + canción(20,`~`) + álbum(20,`~`) + `0` + activo + estado + duración + volumen + `\n` |
-| `1` | Navegación giro a giro | `\n1` + dirección + distancia(5) + unidad(`1`=m, `k`=km, `2`=mi) + ETA + AM/PM + … + `M` + salida rotonda(2 díg.) + GPS(`0` ok /`1` perdido) + `\n` (**parcial**) |
+| Tipo | Significado | Formato | Estado |
+|---|---|---|---|
+| `2` | Llamada entrante | `\n2` + nombre/número (ASCII, máx 17) + `\n`. La app lo reenvía **cada 1 s** mientras suena | verificado |
+| `5` | Llamadas perdidas | `\n5` + conteo 2 dígitos + `\n` | verificado |
+| `60` | Mensajes sin leer | `\n60` + conteo + `\n` | verificado |
+| `7` | Llamada activa | `\n7` + quien(18) + `2` + quien(18) + `0` + hora(6) + volumen(1) + `\n` | sin probar |
+| `7` | Llamada saliente | igual pero estado `4` y el último carácter es `d` en vez del volumen | sin probar |
+| `7` | Sin llamada | `\n7` + 18`~` + `0` + 18`~` + `0` + 6`~` + `d\n` | sin probar |
+| `1` | Navegación | ver abajo | sin probar |
+| `9` | Música | `\n9` + canción(20) + álbum(20) + `0` + activo + estado + duración + volumen + `\n` | no implementado |
+| `3` | Batería/red | `\n3` + ícono + red + texto(15) + `\n` | no implementado |
 
-### Códigos de dirección (navegación)
-`0` izq, `1` izq cerrada, `2` bifurcación izq, `3` der, `4` der cerrada, `7` recto, `11` izq (intersección),
-`12` der (intersección), `13` fin izq, `14` fin der, `15` ligera izq, `16` ligera der, `17` cerrada izq,
-`18` cerrada der, `20` bifurcación der, `21` mantener, `22` tomar izq, `23` curva izq, `24` tomar der,
-`25` curva der, `41` retorno der, `74` rampa izq.
+- **Hora de llamada**: `"0" + horas(1) + minutos(2) + segundos(2)`, p. ej. `000105`. La app lo actualiza cada segundo.
+- **Volumen** (carácter, % de volumen de llamada): 1-5 `d`, 6-10 `e`, 11-15 `f`, 16-40 `g`, 41-50 `h`, 51-60 `i`,
+  61-70 `j`, 71-80 `k`, 81-90 `l`, 91-95 `m`, 96-100 `n`, 0 `d`.
 
-## 4. Moto -> teléfono (TX, NOTIFY)
-El tercer carácter útil (`datos[2]`, tras un `\n` implícito) es el tipo. La app oficial:
-- tipo `10`: **contestar llamada** (botón del manubrio),
-- tipo `15` (turn_slight_left): **colgar** si hay llamada,
-- tipo `35`: control de música (siguiente/anterior/pausa).
-La moto **no** emite datos por sí sola al mover los controles generales; solo eventos como los de arriba.
+### Navegación: 17 caracteres tras el tipo
+```
+"1" + DIR + DIST(5) + UNIDAD + HH + AP + MM + "M" + SALIDA(2) + GPS
+```
+- `DIR`: letra de la maniobra (**minúscula** si faltan ≤200 m y la unidad es metros; mayúscula en otro caso).
+- `DIST`: distancia con ceros a la izquierda hasta 5 caracteres (se corta a 5). `>999 m` => km con 1 decimal
+  (entero si es exacto, p. ej. `012.3`); si no, metros enteros (`00250`).
+- `UNIDAD`: `1` = metros, `k` = km, `2` = millas.
+- `HH AP MM`: hora de llegada en 12 h. Si h>12: h-12 y `P`; si h==12: `P`; en otro caso `A` (la hora 0 queda `00`+`A`, igual que la app).
+- `SALIDA`: número de salida de la glorieta en 2 dígitos (`01` por defecto).
+- `GPS`: `0` ok, `1` señal GPS perdida.
+- Ejemplo: giro a la izquierda a 250 m, llegada 14:35 (2:35 PM), sin glorieta, GPS ok → `\n1I00250102P35M010\n`
+  (`1` `I` `00250` `1` `02` `P` `35` `M` `01` `0`).
+
+Letras de maniobra: `I` izq, `J` der, `C` ligera izq, `D` ligera der, `E` cerrada izq, `F` cerrada der, `G` recto,
+`V` incorporarse, `Z` mantener izq, `X` mantener der, `K` rampa izq, `L` rampa der, `U` glorieta izq,
+`N` glorieta der, `O` vuelta en U izq, `P` vuelta en U der, `Q` bifurcación izq, `R` bifurcación der,
+`H` viaje completo, `B` ruta equivocada, `Y` ferry, `T` ferry-tren.
+
+## 4. Moto -> teléfono (TX, NOTIFY): botones del manubrio
+El código del evento es el **byte `datos[2]`**:
+
+| Byte | Acción en la app oficial |
+|---|---|
+| `10` | contestar llamada |
+| `15` | colgar |
+| `35` (`#`) | reproducir / pausar música |
+| `(` / `-` | siguiente / anterior |
+| `7` / `<` | subir / bajar volumen de llamada |
+| `A` / `F` | subir / bajar volumen multimedia |
+| `2` | silenciar multimedia |
+
+Implementado en `PhoneBridge.onBike`. La moto no emite datos por sí sola al mover otros controles.
 
 ## 5. Pendiente de confirmar en la moto
-- Qué se ve en el tablero con cada tipo (probar con el campo de mensaje de la app).
-- Si hay mensajes de inicialización (hora, etc.) además del handshake.
-- Campos exactos de navegación (ETA, `str10`).
+- Cómo se ven en el tablero los mensajes `7` (llamada activa/saliente) y la navegación `1`.
+- Cómo limpia el tablero la navegación al cancelar (se envía `H` con distancia 0).
+- Mensajes de música (`9`) y batería/red (`3`).

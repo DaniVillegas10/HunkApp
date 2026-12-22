@@ -6,232 +6,293 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.text.SimpleDateFormat
 import java.util.*
 
+enum class Conn { OFF, CONNECTING, HANDSHAKE, READY }
+
+data class FoundDevice(val address: String, val name: String?, val rssi: Int = 0, val tipo: String = "")
+
 fun ByteArray.toHex(): String = joinToString(" ") { "%02X".format(it) }
 
-fun String.hexToBytes(): ByteArray? {
-    val clean = replace(Regex("[^0-9A-Fa-f]"), "")
-    if (clean.isEmpty() || clean.length % 2 != 0) return null
-    return ByteArray(clean.length / 2) { clean.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-}
-
-data class FoundDevice(val address: String, val name: String?, val rssi: Int, val tipo: String = "")
-
-data class CharInfo(val service: UUID, val char: BluetoothGattCharacteristic) {
-    val props: String
-        get() {
-            val p = char.properties
-            return buildList {
-                if (p and BluetoothGattCharacteristic.PROPERTY_READ != 0) add("READ")
-                if (p and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) add("WRITE")
-                if (p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) add("WRITE_NR")
-                if (p and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) add("NOTIFY")
-                if (p and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add("INDICATE")
-            }.joinToString(" ")
-        }
-    val canRead get() = char.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0
-    val canWrite get() = char.properties and
-            (BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
-    val canNotify get() = char.properties and
-            (BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
-}
-
 /**
- * Capa BLE mínima y "tonta": escanea, conecta, lista servicios y permite leer / escribir /
- * suscribirse, registrando TODO en [log]. Sirve para descubrir el protocolo de la moto.
+ * Conexión BLE con el tablero de la Hunk 250R: handshake de la app oficial, cola de envío
+ * (un write a la vez), reconexión automática y registro de diagnóstico.
  */
 @SuppressLint("MissingPermission")
-class BleController(context: Context) {
-    private val appContext = context.applicationContext
+class BleController(context: Context, private val store: Store) {
+    companion object {
+        val SERVICE: UUID = UUID.fromString("e837d9a2-9c49-4493-9547-8e6918a59ca8")
+        val TX: UUID = UUID.fromString("b792a4bb-db87-436a-9066-db63c5fb3f00")          // moto -> teléfono
+        val RX: UUID = UUID.fromString("64aecb40-849a-44f1-934f-addc4b316423")          // teléfono -> moto
+        val TX_CREDITS: UUID = UUID.fromString("36e8614b-2ded-45c1-9ad3-c9f59a01f21e")
+        val RX_CREDITS: UUID = UUID.fromString("f535dd6e-7975-4abd-9719-491e38a81179")
+        val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+    }
+
+    private class Item(val key: String?, val data: ByteArray)
+
+    private val app = context.applicationContext
     private val adapter: BluetoothAdapter? =
-        (appContext.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-    private var gatt: BluetoothGatt? = null
+        (app.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+    private val main = Handler(Looper.getMainLooper())
     private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
-    val devices = MutableStateFlow<Map<String, FoundDevice>>(emptyMap())
-    val scanning = MutableStateFlow(false)
-    val state = MutableStateFlow("Desconectado")
-    val chars = MutableStateFlow<List<CharInfo>>(emptyList())
+    val conn = MutableStateFlow(Conn.OFF)
+    val deviceName = MutableStateFlow(store.deviceName)
+    /** Verdadero mientras reintenta conectar tras una desconexión. */
+    val retrying = MutableStateFlow(false)
     val log = MutableStateFlow<List<String>>(emptyList())
+    /** Mensajes que llegan de la moto (botones del manubrio). */
+    val incoming = MutableSharedFlow<ByteArray>(extraBufferCapacity = 32)
+    val found = MutableStateFlow<Map<String, FoundDevice>>(emptyMap())
+    val scanning = MutableStateFlow(false)
 
     val bluetoothOn get() = adapter?.isEnabled == true
 
+    private var gatt: BluetoothGatt? = null
+    private var wantAddress: String? = null
+    private var retryCount = 0
+    private var step = 0
+
+    private val queue = ArrayDeque<Item>()
+    private var busy = false
+    private var token = 0
+
     private fun addLog(msg: String) {
-        log.value = log.value + "${timeFmt.format(Date())}  $msg"
+        log.update { (it + "${timeFmt.format(Date())}  $msg").takeLast(400) }
     }
 
     fun clearLog() { log.value = emptyList() }
 
-    /** Dispositivos ya vinculados en los ajustes del teléfono (no necesitan escaneo). */
+    // ---------- Dispositivos ----------
     fun bonded(): List<FoundDevice> = try {
         adapter?.bondedDevices?.map {
             val tipo = when (it.type) {
                 BluetoothDevice.DEVICE_TYPE_CLASSIC -> "clásico"
                 BluetoothDevice.DEVICE_TYPE_LE -> "BLE"
                 BluetoothDevice.DEVICE_TYPE_DUAL -> "dual"
-                else -> "desconocido"
+                else -> "?"
             }
             FoundDevice(it.address, it.name, 0, tipo)
-        } ?: emptyList()
+        }?.sortedBy { it.name ?: "~" } ?: emptyList()
     } catch (e: SecurityException) { emptyList() }
 
-    // ---------- Escaneo ----------
     private val scanCb = object : ScanCallback() {
         override fun onScanResult(type: Int, r: ScanResult) {
-            val d = FoundDevice(r.device.address, r.device.name ?: r.scanRecord?.deviceName, r.rssi)
-            devices.value = devices.value + (d.address to d)
+            val d = FoundDevice(r.device.address, r.device.name ?: r.scanRecord?.deviceName, r.rssi, "BLE")
+            found.update { it + (d.address to d) }
         }
-        override fun onScanFailed(errorCode: Int) { addLog("Escaneo falló: $errorCode"); scanning.value = false }
+        override fun onScanFailed(errorCode: Int) { scanning.value = false }
     }
 
     fun startScan() {
-        val scanner = adapter?.bluetoothLeScanner ?: return
-        devices.value = emptyMap()
-        scanner.startScan(scanCb)
-        scanning.value = true
+        val s = adapter?.bluetoothLeScanner ?: return
+        found.value = emptyMap()
+        try { s.startScan(scanCb); scanning.value = true } catch (e: SecurityException) { /* sin permiso */ }
     }
 
     fun stopScan() {
         if (!scanning.value) return
-        adapter?.bluetoothLeScanner?.stopScan(scanCb)
+        try { adapter?.bluetoothLeScanner?.stopScan(scanCb) } catch (e: SecurityException) { }
         scanning.value = false
     }
 
     // ---------- Conexión ----------
-    private val gattCb = object : BluetoothGattCallback() {
+    fun connect(address: String, name: String?) {
+        stopScan()
+        wantAddress = address
+        store.deviceAddress = address
+        store.deviceName = name
+        deviceName.value = name
+        retryCount = 0
+        main.removeCallbacks(retryRunnable)
+        open(auto = false)
+    }
+
+    fun connectSaved() { store.deviceAddress?.let { connect(it, store.deviceName) } }
+
+    fun disconnect() {
+        wantAddress = null
+        main.removeCallbacks(retryRunnable)
+        retrying.value = false
+        val g = gatt
+        if (g == null) { conn.value = Conn.OFF; return }
+        try { g.disconnect() } catch (e: SecurityException) { }
+        main.postDelayed({ if (wantAddress == null) { closeGatt(); conn.value = Conn.OFF } }, 700)
+    }
+
+    private fun open(auto: Boolean) {
+        val addr = wantAddress ?: return
+        val dev = try { adapter?.getRemoteDevice(addr) } catch (e: IllegalArgumentException) { null } ?: return
+        closeGatt()
+        conn.value = Conn.CONNECTING
+        addLog("Conectando a $addr${if (auto) " (modo espera)" else ""}")
+        gatt = try {
+            dev.connectGatt(app, auto, cb, BluetoothDevice.TRANSPORT_AUTO)
+        } catch (e: SecurityException) { conn.value = Conn.OFF; null }
+    }
+
+    private fun closeGatt() {
+        try { gatt?.close() } catch (e: Exception) { }
+        gatt = null
+    }
+
+    private val retryRunnable = Runnable {
+        if (wantAddress == null || gatt != null) return@Runnable
+        if (adapter?.isEnabled != true) { scheduleRetry(); return@Runnable }
+        open(auto = retryCount > 1)
+    }
+
+    private fun scheduleRetry() {
+        retryCount++
+        retrying.value = true
+        main.postDelayed(retryRunnable, if (retryCount < 3) 2000L else 5000L)
+    }
+
+    private val cb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt == null) gatt = g
+            else if (g !== gatt) { try { g.close() } catch (e: Exception) { }; return }
+
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                state.value = "Conectado, descubriendo servicios…"
                 addLog("Conectado (status=$status)")
-                g.discoverServices()
+                conn.value = Conn.HANDSHAKE
+                retrying.value = false
+                main.postDelayed({ if (gatt === g) try { g.discoverServices() } catch (e: SecurityException) { } }, 300)
             } else {
-                state.value = "Desconectado"
                 addLog("Desconectado (status=$status)")
-                chars.value = emptyList()
-                g.close()
-                if (gatt === g) gatt = null
+                closeGatt()
+                synchronized(queue) { queue.clear(); busy = false }
+                step = 0
+                conn.value = Conn.OFF
+                if (wantAddress != null) scheduleRetry()
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            val list = g.services.flatMap { s -> s.characteristics.map { CharInfo(s.uuid, it) } }
-            chars.value = list
-            state.value = "Conectado (${g.services.size} servicios)"
-            addLog("Servicios descubiertos: ${g.services.size}, características: ${list.size}")
-            list.forEach { addLog("  ${it.service} / ${it.char.uuid}  [${it.props}]") }
-        }
-
-        // Android 13+
-        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-            addLog("READ ${c.uuid} = ${value.toHex()} (status=$status)")
-        }
-        @Deprecated("API < 33")
-        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            if (Build.VERSION.SDK_INT < 33) addLog("READ ${c.uuid} = ${c.value?.toHex()} (status=$status)")
-        }
-
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
-            addLog("NOTIFY ${c.uuid} = ${value.toHex()}")
-        }
-        @Deprecated("API < 33")
-        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
-            if (Build.VERSION.SDK_INT < 33) addLog("NOTIFY ${c.uuid} = ${c.value?.toHex()}")
-        }
-
-        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            addLog("WRITE ${c.uuid} status=$status")
-        }
-
-        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            addLog("Suscripción ${d.characteristic.uuid} status=$status")
-            nextSubscription()
-            if (heroStep == 2 && d.characteristic.uuid == HERO_TX_CREDITS) {
-                heroStep = 3
-                findChar(HERO_TX)?.let { subscribe(it) }
-            } else if (heroStep == 3 && d.characteristic.uuid == HERO_TX) {
-                heroStep = 4
-                findChar(HERO_RX_CREDITS)?.let { write(it, byteArrayOf(0x0A)) }
-                addLog("Handshake Hero completo: créditos enviados (0x0A). Esperando datos de la moto…")
+            val svc = g.getService(SERVICE)
+            if (status != 0 || svc == null) {
+                addLog("Servicio Hero no encontrado (status=$status). ¿Es la moto correcta?")
+                wantAddress = null
+                try { g.disconnect() } catch (e: SecurityException) { }
+                return
             }
+            addLog("Servicios OK. Handshake…")
+            step = 1
+            if (!g.requestMtu(65)) { step = 2; enable(TX_CREDITS, indicate = true) }
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            addLog("MTU = $mtu (status=$status)")
-            if (heroStep == 1) {
-                heroStep = 2
-                findChar(HERO_TX_CREDITS)?.let { subscribe(it) }
+            addLog("MTU = $mtu")
+            if (step == 1) { step = 2; enable(TX_CREDITS, indicate = true) }
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            if (status != 0) { addLog("Fallo al suscribirse (status=$status)"); try { g.disconnect() } catch (e: SecurityException) { }; return }
+            val u = d.characteristic.uuid
+            if (step == 2 && u == TX_CREDITS) { step = 3; enable(TX, indicate = false) }
+            else if (step == 3 && u == TX) {
+                step = 4
+                writeRaw(RX_CREDITS, byteArrayOf(0x0A), noResponse = false)
             }
         }
-    }
 
-    fun connect(address: String) {
-        stopScan()
-        val device = adapter?.getRemoteDevice(address) ?: return
-        state.value = "Conectando…"
-        addLog("Conectando a $address")
-        gatt = device.connectGatt(appContext, false, gattCb, BluetoothDevice.TRANSPORT_AUTO)
-    }
-
-    fun disconnect() { gatt?.disconnect() }
-
-    // ---------- Operaciones ----------
-    fun read(c: CharInfo) { gatt?.readCharacteristic(c.char) }
-
-    // ---------- Handshake de la app oficial (Hero Global) ----------
-    // Orden: MTU 65 -> INDICATE en TX_CREDITS -> NOTIFY en TX -> escribir 0x0A en RX_CREDITS
-    private val HERO_TX = UUID.fromString("b792a4bb-db87-436a-9066-db63c5fb3f00")
-    private val HERO_RX = UUID.fromString("64aecb40-849a-44f1-934f-addc4b316423")
-    private val HERO_TX_CREDITS = UUID.fromString("36e8614b-2ded-45c1-9ad3-c9f59a01f21e")
-    private val HERO_RX_CREDITS = UUID.fromString("f535dd6e-7975-4abd-9719-491e38a81179")
-    private var heroStep = 0
-
-    private fun findChar(u: UUID) = chars.value.firstOrNull { it.char.uuid == u }
-
-    fun heroHandshake() {
-        val g = gatt ?: return
-        heroStep = 1
-        addLog("Iniciando handshake Hero: requestMtu(65)")
-        g.requestMtu(65)
-    }
-
-    /** Mensaje de texto del protocolo Hero: "\n" + texto + "\n" (UTF-8). */
-    fun sendText(text: String) = sendToBike(("\n" + text + "\n").toByteArray(Charsets.UTF_8))
-
-    /** Envía bytes al canal de comandos (RX) de la moto, una vez hecho el handshake. */
-    fun sendToBike(data: ByteArray) { findChar(HERO_RX)?.let { write(it, data) } }
-
-    private val pending = ArrayDeque<CharInfo>()
-
-    private fun nextSubscription() { pending.pollFirst()?.let { c -> subscribe(c) } }
-
-    /** Se suscribe en cola a todas las características NOTIFY/INDICATE. */
-    fun subscribeAll() {
-        pending.clear()
-        pending.addAll(chars.value.filter { it.canNotify })
-        nextSubscription()
-    }
-
-    fun subscribe(c: CharInfo) {
-        val g = gatt ?: return
-        g.setCharacteristicNotification(c.char, true)
-        val cccd = c.char.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) ?: run {
-            addLog("Sin descriptor CCCD en ${c.char.uuid}"); nextSubscription(); return
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            when (c.uuid) {
+                RX -> { synchronized(queue) { busy = false }; pump() }
+                RX_CREDITS -> if (status == 0 && step == 4) {
+                    step = 5
+                    retryCount = 0
+                    conn.value = Conn.READY
+                    addLog("Moto lista ✔")
+                } else if (status != 0) addLog("Fallo al enviar créditos (status=$status)")
+            }
         }
-        val value = if (c.char.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
-            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-        if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(cccd, value)
-        else { @Suppress("DEPRECATION") run { cccd.value = value; g.writeDescriptor(cccd) } }
+
+        // Android 13+
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) =
+            handleNotify(c.uuid, value)
+
+        @Deprecated("API < 33")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33) c.value?.let { handleNotify(c.uuid, it) }
+        }
     }
 
-    fun write(c: CharInfo, data: ByteArray) {
-        val g = gatt ?: return
-        val type = if (c.char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-        addLog("TX ${c.char.uuid} = ${data.toHex()}")
-        if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c.char, data, type)
-        else @Suppress("DEPRECATION") run { c.char.writeType = type; c.char.value = data; g.writeCharacteristic(c.char) }
+    private fun handleNotify(uuid: UUID, value: ByteArray) {
+        if (uuid == TX) {
+            addLog("◀ ${value.toHex()}")
+            incoming.tryEmit(value)
+        }
+        // TX_CREDITS: la moto devuelve créditos tras cada mensaje; el envío ya está serializado.
+    }
+
+    private fun ch(u: UUID) = gatt?.getService(SERVICE)?.getCharacteristic(u)
+
+    private fun enable(u: UUID, indicate: Boolean): Boolean {
+        val g = gatt ?: return false
+        val c = ch(u) ?: return false
+        val d = c.getDescriptor(CCCD) ?: return false
+        return try {
+            g.setCharacteristicNotification(c, true)
+            val v = if (indicate) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(d, v) == BluetoothStatusCodes.SUCCESS
+            else @Suppress("DEPRECATION") run { d.value = v; g.writeDescriptor(d) }
+        } catch (e: SecurityException) { false }
+    }
+
+    private fun writeRaw(u: UUID, data: ByteArray, noResponse: Boolean): Boolean {
+        val g = gatt ?: return false
+        val c = ch(u) ?: return false
+        val type = if (noResponse && c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0)
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        return try {
+            if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, data, type) == BluetoothStatusCodes.SUCCESS
+            else @Suppress("DEPRECATION") run { c.writeType = type; c.value = data; g.writeCharacteristic(c) }
+        } catch (e: SecurityException) { false }
+    }
+
+    // ---------- Envío a la moto ----------
+    /** Encola un mensaje. Con [key], reemplaza cualquier mensaje pendiente con la misma clave. */
+    fun send(data: ByteArray, key: String? = null): Boolean {
+        if (conn.value != Conn.READY) return false
+        synchronized(queue) {
+            if (key != null) queue.removeIf { it.key == key }
+            queue.addLast(Item(key, data))
+            while (queue.size > 20) queue.pollFirst()
+        }
+        pump()
+        return true
+    }
+
+    /** Envío para diagnóstico: "\n" + texto + "\n". */
+    fun sendText(text: String): Boolean {
+        addLog("▶ ${text.replace("\n", "⏎")}")
+        return send(("\n" + text + "\n").toByteArray(Charsets.UTF_8))
+    }
+
+    private fun pump() {
+        val item = synchronized(queue) {
+            if (busy) null else queue.pollFirst()?.also { busy = true; token++ }
+        } ?: return
+        val my = token
+        if (!writeRaw(RX, item.data, noResponse = true)) {
+            synchronized(queue) { busy = false }
+            main.post { pump() }
+            return
+        }
+        // Si no llega confirmación, liberar la cola para no bloquearse.
+        main.postDelayed({
+            val stuck = synchronized(queue) { if (busy && token == my) { busy = false; true } else false }
+            if (stuck) pump()
+        }, 1500)
     }
 }

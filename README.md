@@ -1,27 +1,28 @@
-# Hunk 250R – app personal (Android, BLE)
+# Hunk 250R – app personal (Android)
 
-## Fase 1: Explorador BLE (este código)
-Escanea, conecta a la moto, lista servicios/características, permite leer, suscribirse a notificaciones
-y escribir bytes en hex. Todo queda en un registro exportable.
+Reemplazo de la app oficial (Hero Global) para el tablero de la Hunk 250R, por Bluetooth LE.
+Proyecto personal, no afiliado a Hero MotoCorp.
 
-### Compilar
-1. Instala **Android Studio** (incluye JDK y SDK): https://developer.android.com/studio
-2. `File > Open` en esta carpeta, espera el sync de Gradle.
-3. Conecta tu teléfono (Depuración USB activada) y pulsa Run. Mínimo Android 8.0.
+## Qué hace
+- **Moto**: conexión automática en segundo plano (servicio en primer plano), reconexión si se pierde,
+  llamadas entrantes / perdidas y mensajes sin leer en el tablero, y botones del manubrio
+  (contestar, colgar, música, volumen).
+- **Mapa y navegación**: mapa OpenStreetMap oscuro, búsqueda de lugares, ruta con vista previa y
+  navegación giro a giro (con re-ruteo) que se muestra también en el tablero. Sin claves de API.
+- **Viajes y estacionamiento**: graba viajes solo mientras la moto está conectada y guarda dónde la
+  dejaste cuando se apaga ("Cómo llegar" te lleva hasta ella).
+- **Ajustes / diagnóstico**: permisos, interruptores y un registro Bluetooth con mensajes de prueba.
 
-### Descubrir el protocolo (lo que sigue)
-1. Con el explorador: conecta a la moto, exporta el log y revisa qué UUID exponen (servicios propietarios
-   suelen tener UUID largos aleatorios; los estándar son `0000xxxx-0000-1000-8000-00805f9b34fb`).
-2. Captura del tráfico de la app oficial:
-   - Ajustes > Opciones de desarrollador > **Activar registro de Bluetooth HCI (snoop log)**.
-   - Usa la app oficial (navegación, llamada, notificación, etc.), una función a la vez y anotando la hora.
-   - `adb bugreport` (o copia `btsnoop_hci.log`) y ábrelo en **Wireshark** (filtro `btatt`).
-   - Ahí se ven los writes a la moto: ese es el protocolo a replicar.
-3. Con los comandos conocidos se implementa la Fase 2.
+## Compilar
+1. Abre la carpeta en **Android Studio** (o usa `./gradlew :app:assembleDebug` con JDK 17 y el SDK de Android 34).
+2. Conecta el teléfono con depuración USB y pulsa Run.
+3. La moto debe estar **vinculada** en Ajustes › Bluetooth del teléfono. En la app: *Moto › Conectar* (elige la moto la primera vez).
 
-### Fases siguientes
-- Fase 2: navegación giro a giro hacia el tablero (según formato capturado).
-- Fase 3: llamadas/SMS/notificaciones (NotificationListenerService + CallScreening).
-- Fase 4: datos de la moto, estacionamiento (guardar ubicación al desconectar) e historial de viajes.
+## Protocolo
+Ver [docs/PROTOCOLO.md](docs/PROTOCOLO.md): servicio GATT, handshake, formato de mensajes y qué está verificado.
 
-> Nota: la moto solo acepta una conexión BLE a la vez; cierra la app oficial antes de probar.
+## Notas
+- La moto acepta una sola conexión BLE a la vez: cierra la app oficial antes de usar esta.
+- El mapa, la búsqueda y las rutas usan servidores públicos (OpenStreetMap, Nominatim, OSRM): al usarlos se envían
+  las coordenadas de origen/destino a esos servicios.
+- Para que Android no cierre el servicio: *Ajustes › Quitar límite de batería*.
