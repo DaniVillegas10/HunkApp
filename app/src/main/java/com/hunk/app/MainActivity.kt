@@ -140,6 +140,20 @@ fun ColumnScope.DeviceScreen(ble: BleController) {
     Row {
         OutlinedButton({ ble.subscribeAll() }) { Text("Suscribir a todo") }
     }
+    var msg by remember { mutableStateOf("2Prueba") }
+    Row(Modifier.padding(top = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        OutlinedTextField(msg, { msg = it }, label = { Text("Mensaje (se envuelve en \\n…\\n)") },
+            singleLine = true, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Button({ ble.sendText(msg) }) { Text("Enviar") }
+    }
+    Row {
+        OutlinedButton({ msg = "2Prueba" }) { Text("Llamada") }
+        Spacer(Modifier.width(6.dp))
+        OutlinedButton({ msg = "503" }) { Text("Perdidas") }
+        Spacer(Modifier.width(6.dp))
+        OutlinedButton({ msg = "603" }) { Text("SMS") }
+    }
     Text("Características (toca una):", modifier = Modifier.padding(top = 8.dp))
     LazyColumn(Modifier.weight(1f)) {
         items(chars) { c ->

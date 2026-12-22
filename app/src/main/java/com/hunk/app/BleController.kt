@@ -197,6 +197,9 @@ class BleController(context: Context) {
         g.requestMtu(65)
     }
 
+    /** Mensaje de texto del protocolo Hero: "\n" + texto + "\n" (UTF-8). */
+    fun sendText(text: String) = sendToBike(("\n" + text + "\n").toByteArray(Charsets.UTF_8))
+
     /** Envía bytes al canal de comandos (RX) de la moto, una vez hecho el handshake. */
     fun sendToBike(data: ByteArray) { findChar(HERO_RX)?.let { write(it, data) } }
 
