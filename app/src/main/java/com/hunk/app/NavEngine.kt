@@ -70,7 +70,7 @@ class NavEngine(
                     finishPreview(dest, null, "Sin ubicación GPS. Activa la ubicación e inténtalo de nuevo.")
                     return@launch
                 }
-                val r = Routing.route(from.pt, dest.pt)
+                val r = Routing.route(from.pt, dest.pt, if (from.speed > 2f) from.bearing else null)
                 finishPreview(dest, r, null)
             } catch (e: Exception) {
                 finishPreview(dest, null, "No se pudo calcular la ruta (${e.message ?: "sin conexión"}).")
@@ -185,7 +185,7 @@ class NavEngine(
         )
         scope.launch {
             try {
-                val r = Routing.route(f.pt, dest.pt)
+                val r = Routing.route(f.pt, dest.pt, if (f.speed > 2f) f.bearing else null)
                 lastIdx = 0; offCount = 0; lastPacket = null
                 state.value = state.value.copy(route = r, rerouting = false, remaining = r.distance)
             } catch (e: Exception) {

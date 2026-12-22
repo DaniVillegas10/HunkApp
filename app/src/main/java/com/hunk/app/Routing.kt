@@ -77,10 +77,14 @@ object Routing {
         JSONObject(http(url)).optString("display_name", "")
     }
 
-    suspend fun route(from: Pt, to: Pt): Route = withContext(Dispatchers.IO) {
-        val url = "https://router.project-osrm.org/route/v1/driving/" +
+    /** [heading]: rumbo actual en grados (si te estás moviendo); evita que la ruta arranque en sentido contrario. */
+    suspend fun route(from: Pt, to: Pt, heading: Float? = null): Route = withContext(Dispatchers.IO) {
+        val base = "https://router.project-osrm.org/route/v1/driving/" +
                 "${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson&steps=true"
-        val root = JSONObject(http(url))
+        val root = try {
+            JSONObject(http(if (heading != null) base + "&bearings=${heading.toInt()},50;" else base))
+        } catch (e: Exception) { JSONObject(http(base)) }          // si falla con rumbo, sin rumbo
+        if (heading != null && root.optString("code") != "Ok") return@withContext route(from, to, null)
         if (root.optString("code") != "Ok") throw IllegalStateException("Sin ruta")
         val r = root.getJSONArray("routes").getJSONObject(0)
         val coords = r.getJSONObject("geometry").getJSONArray("coordinates")
