@@ -231,9 +231,7 @@ class BleController(context: Context, private val store: Store) {
         if (uuid == TX) {
             addLog("◀ ${value.toHex()}")
             incoming.tryEmit(value)
-            // Control de flujo por créditos: cada mensaje de la moto gasta uno de los 10 iniciales;
-            // se reponen para que la moto siga mandando botones (si no, tras ~10 pulsaciones deja de enviar).
-            grantCredits(1)
+            // (Reponer créditos tras cada botón rompió el modo volumen en las pruebas: se dejó sin reponer, como la app oficial.)
         }
         // TX_CREDITS: la moto devuelve créditos tras cada mensaje; el envío ya está serializado.
     }

@@ -303,6 +303,12 @@ class PhoneBridge(
     /** true mientras se espera que presiones un botón de la moto para usarlo como disparador del modo volumen. */
     val learning = MutableStateFlow(false)
 
+    /** Espera 10 s a que presiones un botón; si no llega nada, se cancela solo (para no tragarse botones después). */
+    fun startLearning() {
+        learning.value = true
+        scope.launch { delay(10000); learning.value = false }
+    }
+
     private fun report(text: String) { lastBikeEvent.value = text }
 
     private fun logEvent(code: Int) {
@@ -387,7 +393,7 @@ class PhoneBridge(
         if (data.size < 3) return
         val code = data[2].toInt() and 0xFF
         logEvent(code)
-        if (learning.value) {
+        if (learning.value && !(wasRinging || callActive.value)) {
             store.volTrigger = code; learning.value = false
             report("Botón aprendido: código $code ahora activa el modo volumen"); return
         }

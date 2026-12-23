@@ -203,7 +203,7 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        { app.phone.learning.value = !learning },
+                        { if (learning) app.phone.learning.value = false else app.phone.startLearning() },
                         shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = C.accent)
                     ) { Text(if (learning) "Presiona el botón en la moto…" else "Aprender botón") }
                     if (trig != 0) OutlinedButton({ app.store.volTrigger = 0; trig = 0 }, shape = RoundedCornerShape(12.dp)) { Text("Automático") }

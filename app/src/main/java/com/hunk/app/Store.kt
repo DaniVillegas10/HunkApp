@@ -85,8 +85,8 @@ class Store(ctx: Context) {
     /** Segundos que se muestra un aviso (mensaje) en el tablero antes de volver a la pantalla anterior. */
     /** Botón que activa el modo volumen: 0 = automático (círculo o play/pausa), otro = código aprendido. */
     var volTrigger: Int
-        get() = p.getInt("volTrigger", 0)
-        set(v) { p.edit().putInt("volTrigger", v).apply() }
+        get() = p.getInt("volTrigger2", 0)
+        set(v) { p.edit().putInt("volTrigger2", v).apply() }
 
     var volSeconds: Int
         get() = p.getInt("volSec", 5)
