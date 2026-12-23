@@ -159,12 +159,19 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
                 var msgMode by remember { mutableIntStateOf(app.store.messageMode) }
                 Text("Mensajes en el tablero", color = C.muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(msgMode == 2, { msgMode = 2; app.store.messageMode = 2 }, label = { Text("Aviso (cualquier pantalla)") })
                     FilterChip(msgMode == 1, { msgMode = 1; app.store.messageMode = 1 }, label = { Text("En música") })
                     FilterChip(msgMode == 0, { msgMode = 0; app.store.messageMode = 0 }, label = { Text("Solo ícono") })
                 }
-                Text("Aviso: sale como una llamada con quién escribe y el texto, sobre ruta o música, y luego vuelve. " +
-                        "En música: solo se ve si el tablero está en la pantalla de música.", color = C.muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(msgMode == 2, { msgMode = 2; app.store.messageMode = 2 }, label = { Text("Como llamada") })
+                    FilterChip(msgMode == 3, { msgMode = 3; app.store.messageMode = 3 }, label = { Text("Aviso (experimental)") })
+                }
+                Text(
+                    "En música: quién escribe y el texto se desplazan en la pantalla de música (sin logo de llamada); " +
+                            "solo se ve si el tablero está en esa pantalla. Como llamada: sale sobre cualquier pantalla pero con el " +
+                            "dibujo de llamada. Experimental: como llamada pero en estado de reposo, para probar si el tablero omite el logo.",
+                    color = C.muted, fontSize = 12.sp
+                )
                 Spacer(Modifier.height(6.dp))
                 Text("Duración del aviso en el tablero", color = C.muted, fontSize = 12.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,6 +180,43 @@ fun SettingsScreen(askPermissions: () -> Unit, permTick: Int) {
                     }
                 }
                 Text("Pasado ese tiempo el tablero vuelve a la ruta o a la música.", color = C.muted, fontSize = 12.sp)
+            }
+        }
+
+        item { SectionLabel("Botones del manubrio") }
+        item {
+            val learning by app.phone.learning.collectAsState()
+            var trig by remember { mutableIntStateOf(app.store.volTrigger) }
+            var vsec by remember { mutableIntStateOf(app.store.volSeconds) }
+            val last by app.phone.lastBikeEvent.collectAsState()
+            Panel {
+                Text("Modo volumen", fontWeight = FontWeight.Medium)
+                Text(
+                    "Con música, mantén 3 s (o toca dos veces) el botón del círculo o play/pausa y entra al modo volumen. " +
+                            "Siguiente y anterior suben y bajan el volumen; sale solo o con el botón de atrás.",
+                    color = C.muted, fontSize = 12.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (trig == 0) "Botón que lo activa: círculo o play/pausa (automático)" else "Botón que lo activa: código $trig",
+                    color = C.text, fontSize = 13.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        { app.phone.learning.value = !learning },
+                        shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = C.accent)
+                    ) { Text(if (learning) "Presiona el botón en la moto…" else "Aprender botón") }
+                    if (trig != 0) OutlinedButton({ app.store.volTrigger = 0; trig = 0 }, shape = RoundedCornerShape(12.dp)) { Text("Automático") }
+                }
+                if (learning) Text("Presiona ahora, en la moto, el botón que quieras usar.", color = C.amber, fontSize = 12.sp)
+                else if (last != null) Text("Último: $last", color = C.muted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Text("El modo volumen termina solo tras", color = C.muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(3, 5, 8).forEach { s ->
+                        FilterChip(vsec == s, { vsec = s; app.store.volSeconds = s }, label = { Text("$s s") })
+                    }
+                }
             }
         }
 
@@ -297,6 +341,7 @@ private fun Diagnostics() {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AssistChip({ app.phone.messageAlert("Prueba", "Este es un mensaje de prueba largo para ver como se desplaza") }, { Text("Aviso de mensaje") })
+            AssistChip({ app.ble.send(Cluster.noticeIdle("Prueba reposo")) }, { Text("Aviso estado 0") })
             AssistChip({ app.phone.clearCluster() }, { Text("Limpiar todo") })
         }
         Spacer(Modifier.height(8.dp))

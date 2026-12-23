@@ -103,3 +103,13 @@ El protocolo solo define un conteo de mensajes sin leer (`\n60N`). Para mostrar 
 la app tiene tres modos (Ajustes): conteo solo, pantalla de música (título/artista) o pantalla de llamada
 (sale sobre cualquier pantalla, pero muestra el dibujo de llamada del tablero). Pasado el tiempo elegido
 se manda `noCall` y se reenvía la ruta o la música para restaurar la pantalla anterior.
+
+## Notas de la versión 0.6
+
+- No existe un tipo de mensaje de texto para notificaciones (los tipos conocidos son 1, 2, 3, 5, 60, 7 y 9). Los avisos
+  de mensaje se muestran reutilizando la pantalla de música (título/artista con desplazamiento) o la de llamada.
+- El círculo del manubrio solo manda eventos (código 10) cuando el tablero está en la pantalla de llamada; en otras
+  pantallas puede no mandar nada. Por eso el modo volumen acepta cualquier botón aprendido (Ajustes, Botones del manubrio).
+- Con una llamada sonando, cualquier botón distinto de atrás (15) contesta; atrás rechaza.
+- Navegación fuera de ruta: se recalcula con OSRM; sin internet se guía de vuelta al punto más cercano de la ruta
+  (flecha y distancia) y se reintenta cada 5 s.

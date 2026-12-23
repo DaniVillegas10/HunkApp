@@ -69,6 +69,10 @@ object Cluster {
         return msg("7" + f + (if (outgoing) "4" else "2") + f + "0" + tail)
     }
 
+    /** Experimental: pantalla de llamada en estado 0 (reposo) con texto en el primer campo, sin timbrar. */
+    fun noticeIdle(text: String): ByteArray =
+        msg("7" + p18(ascii(text).ifBlank { "~" }) + "0" + "~".repeat(18) + "0" + "~".repeat(6) + "d")
+
     fun noCall() = msg("7" + "~".repeat(18) + "0" + "~".repeat(18) + "0" + "~".repeat(6) + "d")
 
     fun missed(n: Int): ByteArray {

@@ -79,10 +79,19 @@ class Store(ctx: Context) {
 
     /** Cómo se avisa un mensaje en el tablero: 0 = solo el conteo, 1 = pantalla de música, 2 = pantalla de llamada (sale sobre cualquier pantalla). */
     var messageMode: Int
-        get() = p.getInt("msgMode", 2)
-        set(v) { p.edit().putInt("msgMode", v).apply() }
+        get() = p.getInt("msgMode2", 1)
+        set(v) { p.edit().putInt("msgMode2", v).apply() }
 
     /** Segundos que se muestra un aviso (mensaje) en el tablero antes de volver a la pantalla anterior. */
+    /** Botón que activa el modo volumen: 0 = automático (círculo o play/pausa), otro = código aprendido. */
+    var volTrigger: Int
+        get() = p.getInt("volTrigger", 0)
+        set(v) { p.edit().putInt("volTrigger", v).apply() }
+
+    var volSeconds: Int
+        get() = p.getInt("volSec", 5)
+        set(v) { p.edit().putInt("volSec", v).apply() }
+
     var alertSeconds: Int
         get() = p.getInt("alertSec", 8)
         set(v) { p.edit().putInt("alertSec", v).apply() }

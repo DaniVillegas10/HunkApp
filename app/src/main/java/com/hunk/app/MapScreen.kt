@@ -129,7 +129,8 @@ fun MapScreen() {
         OsmMap(
             Modifier.fillMaxSize(), route, dest, fix,
             follow = follow && (nav.active || preview == null && fix != null && recenter > 0),
-            recenter = recenter, navigating = nav.active, onPan = { follow = false }, onLongPress = onLongPress
+            recenter = recenter, navigating = nav.active, onPan = { follow = false }, onLongPress = onLongPress,
+            progIdx = if (nav.active) nav.idx else 0, snap = if (nav.active) nav.snap else null
         )
 
         // ---------- Buscador ----------
@@ -345,7 +346,8 @@ private fun Stat(label: String, value: String) {
 @Composable
 private fun OsmMap(
     modifier: Modifier, route: Route?, dest: Place?, me: Fix?,
-    follow: Boolean, recenter: Int, navigating: Boolean, onPan: () -> Unit, onLongPress: (Pt) -> Unit
+    follow: Boolean, recenter: Int, navigating: Boolean, onPan: () -> Unit, onLongPress: (Pt) -> Unit,
+    progIdx: Int = 0, snap: Pt? = null
 ) {
     val ctx = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -429,7 +431,16 @@ private fun OsmMap(
     AndroidView(factory = { map }, modifier = modifier, update = { m ->
         m.overlays.clear()
         m.overlays.add(events)
-        line?.let { m.overlays.add(it) }
+        line?.let { l ->
+            // Como en Google Maps: la línea se va recortando conforme avanzas
+            if (navigating && route != null) {
+                val pts = ArrayList<GeoPoint>(maxOf(2, route.pts.size - progIdx))
+                snap?.let { pts.add(GeoPoint(it.lat, it.lon)) }
+                for (i in (progIdx + 1) until route.pts.size) pts.add(GeoPoint(route.pts[i].lat, route.pts[i].lon))
+                if (pts.size >= 2) l.setPoints(pts)
+            }
+            m.overlays.add(l)
+        }
         destMarker?.let { m.overlays.add(it) }
         me?.let { f ->
             m.overlays.add(Marker(m).apply {

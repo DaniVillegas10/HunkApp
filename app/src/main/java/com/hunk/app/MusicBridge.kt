@@ -118,7 +118,7 @@ class MusicBridge(
     private var volumeUntil = 0L
 
     /** Entra al modo volumen, o renueva su tiempo: siguiente = subir, anterior = bajar. Sale solo tras unos segundos. */
-    fun touchVolumeMode(seconds: Int = 6) {
+    fun touchVolumeMode(seconds: Int = 5) {
         volumeUntil = android.os.SystemClock.elapsedRealtime() + seconds * 1000L
         volumeMode.value = true
         push(true)

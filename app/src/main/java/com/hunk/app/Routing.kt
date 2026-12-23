@@ -45,11 +45,11 @@ fun haversine(a: Pt, b: Pt): Double {
 object Routing {
     private const val UA = "HunkApp/1.0 (uso personal)"
 
-    private fun http(url: String): String {
+    private fun http(url: String, timeoutMs: Int = 0): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.setRequestProperty("User-Agent", UA)
-        c.connectTimeout = 10000
-        c.readTimeout = 20000
+        c.connectTimeout = if (timeoutMs > 0) timeoutMs else 10000
+        c.readTimeout = if (timeoutMs > 0) timeoutMs else 20000
         try {
             if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode}")
             return c.inputStream.bufferedReader().use { it.readText() }
@@ -78,13 +78,13 @@ object Routing {
     }
 
     /** [heading]: rumbo actual en grados (si te estás moviendo); evita que la ruta arranque en sentido contrario. */
-    suspend fun route(from: Pt, to: Pt, heading: Float? = null): Route = withContext(Dispatchers.IO) {
+    suspend fun route(from: Pt, to: Pt, heading: Float? = null, timeoutMs: Int = 0): Route = withContext(Dispatchers.IO) {
         val base = "https://router.project-osrm.org/route/v1/driving/" +
                 "${from.lon},${from.lat};${to.lon},${to.lat}?overview=full&geometries=geojson&steps=true"
         val root = try {
-            JSONObject(http(if (heading != null) base + "&bearings=${heading.toInt()},50;" else base))
-        } catch (e: Exception) { JSONObject(http(base)) }          // si falla con rumbo, sin rumbo
-        if (heading != null && root.optString("code") != "Ok") return@withContext route(from, to, null)
+            JSONObject(http(if (heading != null) base + "&bearings=${heading.toInt()},50;" else base, timeoutMs))
+        } catch (e: Exception) { JSONObject(http(base, timeoutMs)) }          // si falla con rumbo, sin rumbo
+        if (heading != null && root.optString("code") != "Ok") return@withContext route(from, to, null, timeoutMs)
         if (root.optString("code") != "Ok") throw IllegalStateException("Sin ruta")
         val r = root.getJSONArray("routes").getJSONObject(0)
         val coords = r.getJSONObject("geometry").getJSONArray("coordinates")
