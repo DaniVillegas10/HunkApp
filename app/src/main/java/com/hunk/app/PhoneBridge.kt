@@ -334,7 +334,11 @@ class PhoneBridge(
 
     /** Contesta con varios métodos porque algunos teléfonos ignoran acceptRingingCall. */
     private fun answerCall(tm: TelecomManager, canTelecom: Boolean) {
-        if (voip) { NotifListener.pressCallAction(true); return }
+        if (voip) {
+            val how = NotifListener.pressCallAction(true)
+            report(if (how != null) "Contestando WhatsApp… ($how)" else "No encontré el botón de contestar de la notificación")
+            return
+        }
         var how = ""
         if (canTelecom) {
             try { tm.acceptRingingCall(); how = "acceptRingingCall" } catch (e: Exception) { how = "acceptRingingCall falló (${e.javaClass.simpleName})" }
@@ -414,7 +418,7 @@ class PhoneBridge(
             // 1) Llamada sonando: atrás = rechazar, cualquier otro botón (el círculo) = contestar
             if (wasRinging && !callActive.value) {
                 when (code) {
-                    15 -> { report("Rechazar llamada"); if (voip) NotifListener.pressCallAction(false) else if (canTelecom) tm.endCall() }
+                    15 -> { report("Rechazar llamada"); if (voip) { NotifListener.pressCallAction(false) } else if (canTelecom) tm.endCall() }
                     '7'.code, '<'.code, 'A'.code, 'F'.code -> { }
                     else -> answerCall(tm, canTelecom)
                 }

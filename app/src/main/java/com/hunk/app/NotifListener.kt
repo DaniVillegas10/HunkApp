@@ -27,12 +27,34 @@ class NotifListener : NotificationListenerService() {
         @Volatile private var callNotif: StatusBarNotification? = null
         @Volatile private var dialerNotif: StatusBarNotification? = null
 
-        /** Pulsa "Contestar" o "Colgar" en la notificación de la llamada (botones del manubrio). */
-        fun pressCallAction(answer: Boolean) {
-            val actions = (callNotif ?: dialerNotif)?.notification?.actions ?: return
+        /**
+         * Pulsa "Contestar" o "Colgar" en la notificación de la llamada (botones del manubrio).
+         * Devuelve qué método usó, o null si no encontró nada que pulsar.
+         */
+        fun pressCallAction(answer: Boolean): String? {
+            val n = (callNotif ?: dialerNotif)?.notification ?: return null
+            val actions = n.actions.orEmpty()
             val re = if (answer) ANSWER else DECLINE
-            val a = actions.firstOrNull { re.containsMatchIn(it.title ?: "") } ?: return
-            try { a.actionIntent.send() } catch (e: Exception) { }
+            val other = if (answer) DECLINE else ANSWER
+            // 1) botón cuyo texto dice contestar / rechazar
+            var pi = actions.firstOrNull { re.containsMatchIn(it.title ?: "") }?.actionIntent
+            var how = "botón de la notificación"
+            // 2) estilo "llamada" de Android 12+: trae los intents en los extras
+            if (pi == null) {
+                pi = try {
+                    @Suppress("DEPRECATION")
+                    n.extras.getParcelable<android.app.PendingIntent>(if (answer) "android.answerIntent" else "android.declineIntent")
+                } catch (e: Exception) { null }
+                how = "intent de llamada de la notificación"
+            }
+            // 3) si hay dos botones y no sé cuál es cuál: el que no es "el otro"
+            if (pi == null && actions.size >= 2) {
+                val cand = actions.filter { !other.containsMatchIn(it.title ?: "") }
+                pi = (if (answer) cand.lastOrNull() else cand.firstOrNull())?.actionIntent
+                how = if (answer) "último botón de la notificación" else "primer botón de la notificación"
+            }
+            if (pi == null) return null
+            return try { pi.send(); how } catch (e: Exception) { null }
         }
     }
 
