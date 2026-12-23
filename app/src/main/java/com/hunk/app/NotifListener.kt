@@ -16,6 +16,7 @@ class NotifListener : NotificationListenerService() {
             "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thoughtcrime.securesms",
             "com.facebook.orca", "com.google.android.apps.tachyon", "com.skype.raider", "us.zoom.videomeetings"
         )
+        private val MISSED = Regex("perdid|missed|no contest", RegexOption.IGNORE_CASE)
         private val ANSWER = Regex("answer|accept|contest|acept|respond|atender", RegexOption.IGNORE_CASE)
         private val DECLINE = Regex("decline|reject|hang|end|rechaz|colg|termin|cancel", RegexOption.IGNORE_CASE)
 
@@ -96,5 +97,18 @@ class NotifListener : NotificationListenerService() {
             }
         } catch (e: Exception) { 0 }
         HunkApp.instance.phone.setUnread(n)
+        HunkApp.instance.phone.setVoipMissed(countVoipMissed())
     }
+
+    /** Llamadas perdidas de WhatsApp y similares: las muestra su notificación ("Llamada perdida"). */
+    private fun countVoipMissed(): Int = try {
+        val since = HunkApp.instance.store.missedClearedAt
+        val countRe = Regex("(\\d+)\\s+\\S*\\s*(llamada|call)", RegexOption.IGNORE_CASE)
+        activeNotifications.filter { it.packageName in VOIP && it.postTime > since && !it.isOngoing }.sumOf { sbn ->
+            val ex = sbn.notification.extras
+            val t = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() + " " +
+                    ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+            if (!MISSED.containsMatchIn(t)) 0 else countRe.find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        }
+    } catch (e: Exception) { 0 }
 }

@@ -198,8 +198,17 @@ class PhoneBridge(
         } catch (e: Exception) { store.missedCalls }
     }
 
+    private var voipMissed = 0
+
+    /** Perdidas de WhatsApp y similares (las cuenta NotifListener a partir de sus notificaciones). */
+    fun setVoipMissed(n: Int) {
+        if (n == voipMissed) return
+        voipMissed = n
+        syncMissed()
+    }
+
     fun syncMissed(force: Boolean = false) {
-        val n = currentMissed().coerceIn(0, 99)
+        val n = (currentMissed() + voipMissed).coerceIn(0, 99)
         missed.value = n
         if (n == lastMissedSent) return
         // Con 0 solo se manda si antes se había mostrado un número (para borrar el icono).
@@ -211,6 +220,7 @@ class PhoneBridge(
     fun resetMissed() {
         store.missedCalls = 0
         store.missedClearedAt = System.currentTimeMillis()
+        voipMissed = 0
         syncMissed()
     }
 
