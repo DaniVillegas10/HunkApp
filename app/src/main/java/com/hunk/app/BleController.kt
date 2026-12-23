@@ -35,7 +35,7 @@ class BleController(context: Context, private val store: Store) {
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 
-    private class Item(val key: String?, val data: ByteArray)
+    private class Item(val key: String?, val data: ByteArray, val target: UUID = RX)
 
     private val app = context.applicationContext
     private val adapter: BluetoothAdapter? =
@@ -212,6 +212,7 @@ class BleController(context: Context, private val store: Store) {
                     conn.value = Conn.READY
                     addLog("Moto lista ✔")
                 } else if (status != 0) addLog("Fallo al enviar créditos (status=$status)")
+                else if (step >= 5) { synchronized(queue) { busy = false }; pump() }   // créditos de reposición ya enviados
             }
         }
 
@@ -230,6 +231,9 @@ class BleController(context: Context, private val store: Store) {
         if (uuid == TX) {
             addLog("◀ ${value.toHex()}")
             incoming.tryEmit(value)
+            // Control de flujo por créditos: cada mensaje de la moto gasta uno de los 10 iniciales;
+            // se reponen para que la moto siga mandando botones (si no, tras ~10 pulsaciones deja de enviar).
+            grantCredits(1)
         }
         // TX_CREDITS: la moto devuelve créditos tras cada mensaje; el envío ya está serializado.
     }
@@ -273,6 +277,13 @@ class BleController(context: Context, private val store: Store) {
         return true
     }
 
+    /** Da [n] créditos a la moto para que pueda seguir enviando (va por la misma cola de escritura). */
+    private fun grantCredits(n: Int) {
+        if (conn.value != Conn.READY) return
+        synchronized(queue) { queue.addLast(Item(null, byteArrayOf(n.toByte()), RX_CREDITS)) }
+        pump()
+    }
+
     /** Envío para diagnóstico: "\n" + texto + "\n". */
     fun sendText(text: String): Boolean {
         addLog("▶ ${text.replace("\n", "⏎")}")
@@ -284,7 +295,7 @@ class BleController(context: Context, private val store: Store) {
             if (busy) null else queue.pollFirst()?.also { busy = true; token++ }
         } ?: return
         val my = token
-        if (!writeRaw(RX, item.data, noResponse = true)) {
+        if (!writeRaw(item.target, item.data, noResponse = item.target == RX)) {
             synchronized(queue) { busy = false }
             main.post { pump() }
             return

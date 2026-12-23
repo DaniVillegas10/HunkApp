@@ -176,7 +176,9 @@ class MusicBridge(
         val pkt: ByteArray
         if (now < alertEnd) {
             val t = tick - alertTick0
-            pkt = Cluster.music(window(alertTitle, t), window(alertText, t), true, volChar())
+            // El título lleva "quién: texto" (es lo que se ve dentro de la pantalla de música) y el artista el texto
+            val full = if (alertText.isBlank()) alertTitle else "$alertTitle: $alertText"
+            pkt = Cluster.music(window(full, t), window(alertText.ifBlank { alertTitle }, t), true, volChar())
         } else if (volumeMode.value && now < volumeUntil) {
             val v = volume.value
             pkt = Cluster.music("VOLUMEN $v%", volumeBar(v), true, volChar())
